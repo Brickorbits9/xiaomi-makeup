@@ -1,0 +1,15 @@
+{
+  "indexes": [
+    { "collection": "users", "unique": true, "fields": [{ "field": "openIdRef", "order": "asc" }] },
+    { "collection": "artistProfiles", "unique": true, "fields": [{ "field": "userId", "order": "asc" }] },
+    { "collection": "posts", "fields": [{ "field": "reviewStatus", "order": "asc" }, { "field": "createdAt", "order": "desc" }] },
+    { "collection": "services", "fields": [{ "field": "artistId", "order": "asc" }, { "field": "status", "order": "asc" }] },
+    { "collection": "availability", "fields": [{ "field": "artistId", "order": "asc" }, { "field": "date", "order": "asc" }] },
+    { "collection": "orders", "fields": [{ "field": "consumerId", "order": "asc" }, { "field": "status", "order": "asc" }] },
+    { "collection": "orders", "fields": [{ "field": "artistId", "order": "asc" }, { "field": "status", "order": "asc" }] },
+    { "collection": "messages", "fields": [{ "field": "orderId", "order": "asc" }, { "field": "createdAt", "order": "asc" }] },
+    { "collection": "reviews", "unique": true, "fields": [{ "field": "orderId", "order": "asc" }] },
+    { "collection": "interactions", "unique": true, "fields": [{ "field": "userId", "order": "asc" }, { "field": "targetType", "order": "asc" }, { "field": "targetId", "order": "asc" }, { "field": "action", "order": "asc" }] },
+    { "collection": "auditLogs", "fields": [{ "field": "targetType", "order": "asc" }, { "field": "targetId", "order": "asc" }, { "field": "createdAt", "order": "desc" }] }
+  ]
+}

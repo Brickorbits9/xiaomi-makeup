@@ -1,0 +1,47 @@
+{
+  "pages": [
+    { "path": "pages/splash/index", "style": { "navigationStyle": "custom" } },
+    { "path": "pages/discover/index", "style": { "navigationStyle": "custom" } },
+    { "path": "pages/gallery/index", "style": { "navigationStyle": "custom" } },
+    { "path": "pages/orders/index", "style": { "navigationStyle": "custom" } },
+    { "path": "pages/messages/index", "style": { "navigationStyle": "custom" } },
+    { "path": "pages/profile/index", "style": { "navigationStyle": "custom" } },
+    { "path": "pages/search/index", "style": { "navigationStyle": "custom" } },
+    { "path": "pages/gallery/detail", "style": { "navigationStyle": "custom" } },
+    { "path": "pages/artist/index", "style": { "navigationStyle": "custom" } },
+    { "path": "pages/service/index", "style": { "navigationStyle": "custom" } },
+    { "path": "pages/booking/index", "style": { "navigationStyle": "custom" } },
+    { "path": "pages/order/detail", "style": { "navigationStyle": "custom" } },
+    { "path": "pages/chat/index", "style": { "navigationStyle": "custom" } },
+    { "path": "pages/review/index", "style": { "navigationStyle": "custom" } },
+    { "path": "pages/favorites/index", "style": { "navigationStyle": "custom" } },
+    { "path": "pages/verification/index", "style": { "navigationStyle": "custom" } },
+    { "path": "pages/studio/index", "style": { "navigationStyle": "custom" } },
+    { "path": "pages/studio/availability", "style": { "navigationStyle": "custom" } },
+    { "path": "pages/studio/content", "style": { "navigationStyle": "custom" } },
+    { "path": "pages/admin/index", "style": { "navigationStyle": "custom" } },
+    { "path": "pages/settings/index", "style": { "navigationStyle": "custom" } }
+  ],
+  "tabBar": {
+    "color": "#6F6B65",
+    "selectedColor": "#252421",
+    "backgroundColor": "#FBF9F5",
+    "borderStyle": "white",
+    "list": [
+      { "pagePath": "pages/discover/index", "text": "发现" },
+      { "pagePath": "pages/gallery/index", "text": "社区" },
+      { "pagePath": "pages/orders/index", "text": "预约" },
+      { "pagePath": "pages/messages/index", "text": "消息" },
+      { "pagePath": "pages/profile/index", "text": "我的" }
+    ]
+  },
+  "globalStyle": {
+    "navigationBarTextStyle": "black",
+    "navigationBarTitleText": "Aphro",
+    "navigationBarBackgroundColor": "#F4F0E8",
+    "backgroundColor": "#F4F0E8",
+    "backgroundTextStyle": "dark",
+    "enablePullDownRefresh": false,
+    "onReachBottomDistance": 100
+  }
+}

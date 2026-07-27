@@ -1,0 +1,7 @@
+export interface PageResult<T> { items: T[]; total: number; page: number; pageSize: number }
+export interface Person { _id?: string; id?: string; nickname: string; avatar: string; phone?: string; role?: string; status?: string }
+export interface UserRecord extends Person { id: string; openid: string; role: 'CONSUMER' | 'ARTIST' | 'ADMIN'; status: 'NORMAL' | 'FROZEN' | 'DEACTIVATED'; createdTime: string }
+export interface CertificationRecord { id: string; userId: string; applicant: Person; realName: string; avatar: string; bio: string; bioDeleted: boolean; idCardImages: string[]; certificateImages: string[]; portfolio: string[]; status: 'PENDING' | 'APPROVED' | 'REJECTED'; rejectReason?: string; createdTime: string }
+export interface ArtworkRecord { id: string; artistId: string; artist: Person; images: string[]; description: string; price: number; serviceType: string; status: 'PENDING' | 'APPROVED' | 'REJECTED'; rejectReason?: string; deleted: boolean; reportCount: number; createdTime: string }
+export interface ContentRecord { id: string; contentType: 'ARTWORK' | 'PROFILE' | 'COMMENT'; owner: Person; images?: string[]; text?: string; description?: string; deleted: boolean; reportCount?: number; createdTime: string }
+export interface ReportRecord { id: string; reportUser: string; reporter: Person; targetType: 'ARTWORK' | 'PROFILE' | 'COMMENT'; targetId: string; reason: string; description?: string; status: 'PENDING' | 'RESOLVED' | 'IGNORED'; createdTime: string }

@@ -1,0 +1,32 @@
+{
+  "name": "aphro",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Aphro 约妆平台：微信小程序、管理后台与统一 API",
+  "packageManager": "pnpm@10.13.1",
+  "scripts": {
+    "dev": "pnpm --filter @aphro/miniapp dev:mp-weixin",
+    "dev:admin": "pnpm --filter @aphro/admin dev",
+    "dev:server": "pnpm --filter @aphro/server dev",
+    "build": "pnpm --filter @aphro/miniapp build:mp-weixin",
+    "build:admin": "pnpm --filter @aphro/admin build",
+    "build:server": "pnpm --filter @aphro/server build",
+    "build:all": "pnpm build:server && pnpm build:admin && pnpm build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "check:static": "node scripts/static-check.mjs",
+    "check": "pnpm check:static && pnpm typecheck && pnpm test && pnpm build:all",
+    "build:cloud": "pnpm --filter @aphro/cloud build",
+    "seed:admin": "pnpm --filter @aphro/server seed:admin",
+    "seed:demo": "pnpm --filter @aphro/server seed:demo",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
+  },
+  "devDependencies": {
+    "@types/node": "^20.17.30",
+    "prettier": "^3.5.3",
+    "typescript": "^5.9.3",
+    "vitest": "^1.6.1"
+  }
+}
