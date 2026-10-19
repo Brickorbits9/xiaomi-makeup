@@ -1,0 +1,39 @@
+{
+  "name": "milow-make-up-web",
+  "version": "1.0.0",
+  "private": true,
+  "description": "小咪约妆：校园内妆造预约服务一站式平台（中大珠海、华师大学城开放）",
+  "packageManager": "pnpm@11.25.0",
+  "scripts": {
+    "sync:desktop": "bash scripts/sync-desktop-delivery.sh",
+    "dev": "pnpm --filter @makeup-tool/miniapp dev:h5",
+    "dev:server": "pnpm --filter @makeup-tool/server dev",
+    "dev:assistant": "pnpm --filter @makeup-tool/server exec tsx src/assistant-gateway.ts",
+    "build": "pnpm build:web",
+    "build:server": "pnpm --filter @makeup-tool/server build",
+    "build:all": "pnpm build:server && pnpm build:cloud && pnpm build:web",
+    "typecheck": "pnpm -r typecheck",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "check:static": "node scripts/static-check.mjs",
+    "check:wxss": "node scripts/check-weixin-styles.mjs",
+    "check": "pnpm check:web",
+    "build:cloud": "pnpm --filter @makeup-tool/cloud build",
+    "seed:demo": "pnpm --filter @makeup-tool/server seed:demo",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "dev:web": "pnpm --filter @makeup-tool/miniapp dev:h5",
+    "build:web": "node scripts/build-web.mjs",
+    "build:web:demo": "node scripts/build-web.mjs --demo",
+    "preview:web": "node scripts/preview-web.mjs",
+    "check:web": "pnpm typecheck && pnpm test && pnpm build:cloud && pnpm build:web && pnpm check:static && pnpm sync:desktop",
+    "prepare:deploy": "node scripts/prepare-deploy.mjs",
+    "check:release": "node scripts/check-web-release.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^20.17.30",
+    "prettier": "^3.5.3",
+    "typescript": "^5.9.3",
+    "vitest": "^1.6.1"
+  }
+}

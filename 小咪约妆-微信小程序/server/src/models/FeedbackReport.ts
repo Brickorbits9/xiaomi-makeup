@@ -1,0 +1,6 @@
+import mongoose, { Schema, model, type Model, type Types } from 'mongoose'
+import { FeedbackReason } from '@makeup-tool/contracts'
+export interface IFeedbackReport { targetType: 'WORK' | 'ARTIST' | 'APP'; targetId?: string; reason: FeedbackReason; description?: string; status: 'PENDING' | 'RESOLVED' | 'IGNORED'; handledReason?: string; handledBy?: Types.ObjectId; createdAt: Date; updatedAt: Date }
+const feedbackSchema = new Schema<IFeedbackReport>({ targetType: { type: String, enum: ['WORK', 'ARTIST', 'APP'], required: true, index: true }, targetId: { type: String, index: true }, reason: { type: String, enum: Object.values(FeedbackReason), required: true }, description: { type: String, trim: true, maxlength: 500 }, status: { type: String, enum: ['PENDING', 'RESOLVED', 'IGNORED'], default: 'PENDING', index: true }, handledReason: { type: String, maxlength: 500 }, handledBy: { type: Schema.Types.ObjectId, ref: 'User' } }, { timestamps: true, versionKey: false })
+feedbackSchema.index({ status: 1, createdAt: -1 })
+export const FeedbackReportModel: Model<IFeedbackReport> = (mongoose.models.FeedbackReport as Model<IFeedbackReport> | undefined) ?? model<IFeedbackReport>('FeedbackReport', feedbackSchema, 'feedbackReports')

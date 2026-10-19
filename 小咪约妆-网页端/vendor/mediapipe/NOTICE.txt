@@ -1,0 +1,25 @@
+小咪约妆 — 自拍妆造助手第三方声明
+
+MediaPipe Tasks Vision 0.10.21
+Copyright Google LLC; Copyright The Closure Library Authors.
+Package: https://www.npmjs.com/package/@mediapipe/tasks-vision/v/0.10.21
+Source: https://github.com/google-ai-edge/mediapipe/tree/v0.10.21
+License: Apache License 2.0.
+完整上游许可证见 licenses/MediaPipe-LICENSE.txt；从官方 npm sourcemap 保留的版权原文见 licenses/Tasks-Vision-bundle-copyright-notices.txt。
+使用官方未修改 JS/WASM。小咪约妆自行编写相机授权、资源加载、质量检查与几何推荐适配。
+
+Face Landmarker model bundle, float16/1
+包含 BlazeFace short range、Face Mesh V2、Blendshape V2。
+Google 官方三个 model cards 均标注 Apache License 2.0；原文 PDF 已保存在 licenses/。
+BlazeFace: Valentin Bazarevsky, Google. Face Mesh V2: Geng Yan and Ivan Grishchenko, Google.
+Blendshape V2: Ivan Grishchenko, Geng Yan, Andrei Zanfir, Eduard Gabriel Bazavan, Google.
+固定下载地址和 SHA-256 见 assets-manifest.json，不自动追踪 latest。
+虽不输出表情评分，官方 bundle 自带的模型文件仍原样保留。
+
+WeChat official miniprogram-demo
+Copyright (c) 2018 wechat-miniprogram.
+License: MIT. 完整版权与许可见 licenses/WeChat-miniprogram-demo-LICENSE.txt。
+仅参考官方 photo-face-detect 示例的 VKSession/detectFace 使用方式与 RGBA 输入结构，未引入其 three.js/rendering 库或示例图片。
+微信 VisionKit 是微信平台能力，受微信平台条款和基础库/设备支持范围约束，不等于随本项目分发的独立开源人脸模型。
+
+本次没有引入未标明许可的脸型/美妆项目，也没有引入 InsightFace 的受限预训练权重、DeepFace 属性推断或人脸身份识别模型。

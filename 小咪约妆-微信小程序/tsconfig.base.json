@@ -1,0 +1,22 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "useDefineForClassFields": true,
+    "resolveJsonModule": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+    "baseUrl": ".",
+    "paths": {
+      "@makeup-tool/contracts": ["packages/contracts/src/index.ts"],
+      "@makeup-tool/contracts/*": ["packages/contracts/src/*"],
+      "@makeup-tool/validation": ["packages/validation/src/index.ts"],
+      "@makeup-tool/validation/*": ["packages/validation/src/*"]
+    }
+  }
+}

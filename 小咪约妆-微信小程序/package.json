@@ -1,0 +1,32 @@
+{
+  "name": "makeup-tool",
+  "version": "1.0.0",
+  "private": true,
+  "description": "小咪约妆：校园内妆造预约服务一站式平台（中大珠海、华师大学城开放）",
+  "packageManager": "pnpm@10.13.1",
+  "scripts": {
+    "sync:desktop": "bash scripts/sync-desktop-delivery.sh",
+    "dev": "pnpm --filter @makeup-tool/miniapp dev:mp-weixin",
+    "dev:server": "pnpm --filter @makeup-tool/server dev",
+    "dev:assistant": "pnpm --filter @makeup-tool/server exec tsx src/assistant-gateway.ts",
+    "build": "pnpm --filter @makeup-tool/miniapp build:mp-weixin",
+    "build:server": "pnpm --filter @makeup-tool/server build",
+    "build:all": "pnpm build:server && pnpm build:cloud && pnpm build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "check:static": "node scripts/static-check.mjs",
+    "check:wxss": "node scripts/check-weixin-styles.mjs",
+    "check": "pnpm check:static && pnpm typecheck && pnpm test && pnpm build:all",
+    "build:cloud": "pnpm --filter @makeup-tool/cloud build",
+    "seed:demo": "pnpm --filter @makeup-tool/server seed:demo",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
+  },
+  "devDependencies": {
+    "@types/node": "^20.17.30",
+    "prettier": "^3.5.3",
+    "typescript": "^5.9.3",
+    "vitest": "^1.6.1"
+  }
+}

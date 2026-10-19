@@ -1,0 +1,246 @@
+<script setup lang="ts">
+import BrandLoading from '@/components/BrandLoading.vue'
+import { registeredUiAction } from '@/utils/registeredUi'
+import RegisteredInputGuard from '@/components/RegisteredInputGuard.vue'
+import { isRegistered } from '@/utils/authAccess'
+
+import PageIntro from '@/components/PageIntro.vue'
+import { computed, reactive, ref, watch } from 'vue'
+import { onLoad } from '@dcloudio/uni-app'
+import type { AssistantStatus, DemandParseResult, MakeupDemand, MatchFeedbackReason } from '@makeup-tool/contracts'
+import EmptyState from '@/components/EmptyState.vue'
+import MakeupToolButton from '@/components/MakeupToolButton.vue'
+import MakeupToolHeader from '@/components/MakeupToolHeader.vue'
+import XiamiIcon from '@/components/XiamiIcon.vue'
+import CampusAreaPicker from '@/components/CampusAreaPicker.vue'
+import MatchCandidateCard from '@/components/MatchCandidateCard.vue'
+import GenderProfileNotice from '@/components/GenderProfileNotice.vue'
+import { getAssistantStatus } from '@/services/api'
+import { useMakeupToolStore } from '@/stores/makeupTool'
+import { navigate } from '@/utils/navigation'
+
+const store = useMakeupToolStore()
+const text = ref('')
+const useAi = ref(false)
+const showDemand = ref(false)
+const showDetails = ref(false)
+const showAssistantInfo = ref(false)
+const showFeedback = ref(false)
+const status = ref<AssistantStatus>({ configured: false, mode: 'rules' })
+const statusLoading = ref(true)
+const statusError = ref(false)
+const parsing = ref(false)
+const parsed = ref<DemandParseResult>()
+const notice = ref('')
+const confirmed = ref(false)
+const sessionId = ref(newSessionId())
+const feedbackSelections = ref<Record<string, 'suitable' | 'not_suitable'>>({})
+const contactSelections = ref<Record<string, boolean>>({})
+const demand = reactive<MakeupDemand>(emptyDemand())
+const enabledAreas = computed(() => store.config.areas.filter((area) => area.enabled))
+const scenes = computed(() => ['请选择场景', ...store.config.sceneTags])
+const styles = computed(() => ['不限风格', ...store.config.styleTags])
+const hairOptions = ['待确认', '需要发型', '只需妆面']
+const onSiteOptions = ['待确认', '需要上门', '无需上门']
+const validationNotice = computed(() => {
+  if (!enabledAreas.value.some((area) => area.id === demand.areaId)) return '请确认服务地区'
+  if (!store.config.sceneTags.includes(demand.scene)) return '请确认服务场景'
+  if (!Number.isInteger(demand.people) || demand.people < 1 || demand.people > 100) return '人数请填写 1—100 的整数'
+  if (demand.budgetPerPerson !== undefined && (!Number.isFinite(demand.budgetPerPerson) || demand.budgetPerPerson < 0 || demand.budgetPerPerson > 100000)) return '每人预算请填写 0—100000 元，或留空'
+  return ''
+})
+const candidates = computed(() => confirmed.value && !validationNotice.value ? store.matchCandidates(demand) : [])
+const candidateRows = computed(() => candidates.value.flatMap((candidate) => {
+  const artist = store.getPublicArtist(candidate.artistId)
+  if (!artist) return []
+  const service = artist.services.find((item) => item.id === candidate.serviceId)
+  const work = candidate.workId ? store.getPublicWork(candidate.workId) : undefined
+  return [{ candidate, artist, service, work }]
+}))
+const summary = computed(() => store.matchFeedbackSummary)
+
+function emptyDemand(): MakeupDemand { return { areaId: '', scene: '', style: '', people: 1, notes: '' } }
+function newSessionId() { return `match-${Date.now()}-${Math.random().toString(36).slice(2, 8)}` }
+onLoad((query) => { if (typeof query?.style === 'string') text.value = query.style.slice(0, 60); void loadAssistantStatus() })
+watch(demand, () => { feedbackSelections.value = {}; contactSelections.value = {} })
+async function loadAssistantStatus() {
+  statusLoading.value = true
+  statusError.value = false
+  try { status.value = await getAssistantStatus(); if (!status.value.configured) useAi.value = false }
+  catch { statusError.value = true; status.value = { configured: false, mode: 'rules' }; useAi.value = false }
+  finally { statusLoading.value = false }
+}
+function toggleAi() { if (status.value.configured && !parsing.value) useAi.value = !useAi.value }
+async function parse() {
+  if (parsing.value) return
+  if (!text.value.trim()) { uni.showToast({ title: '请先写下你的妆造需求', icon: 'none' }); return }
+  parsing.value = true
+  showDemand.value = true
+  notice.value = ''
+  confirmed.value = false
+  sessionId.value = newSessionId()
+  feedbackSelections.value = {}
+  contactSelections.value = {}
+  try {
+    const result = await store.parseMatchDemand(text.value.trim(), useAi.value && status.value.configured)
+    Object.assign(demand, emptyDemand(), { budgetPerPerson: undefined, date: undefined, finishTime: undefined, needsHair: undefined, onSite: undefined }, result.demand)
+    parsed.value = result
+    notice.value = result.notice || ''
+  } catch (error) {
+    Object.assign(demand, emptyDemand(), { budgetPerPerson: undefined, date: undefined, finishTime: undefined, needsHair: undefined, onSite: undefined, notes: text.value.trim() })
+    parsed.value = { demand: { ...demand }, source: 'rules', questions: [] }
+    notice.value = `${error instanceof Error ? error.message : '需求暂时未能自动整理'}。可以直接填写下方需求卡。`
+  } finally { parsing.value = false }
+}
+function setNumber(field: 'budgetPerPerson' | 'people', event: unknown) {
+  const raw = String((event as { detail: { value: string } }).detail.value).trim()
+  if (field === 'budgetPerPerson') demand.budgetPerPerson = raw ? Number(raw) : undefined
+  else demand.people = raw ? Number(raw) : 0
+}
+function setTriState(field: 'needsHair' | 'onSite', event: unknown) { const index = Number((event as { detail: { value: string } }).detail.value); demand[field] = index === 1 ? true : index === 2 ? false : undefined }
+function confirmDemand() {
+  if (validationNotice.value) { uni.showToast({ title: validationNotice.value, icon: 'none' }); return }
+  sessionId.value = newSessionId()
+  feedbackSelections.value = {}
+  contactSelections.value = {}
+  confirmed.value = true
+  showDemand.value = false
+}
+function feedback(artistId: string, kind: 'suitable' | 'not_suitable' | 'contact_intent', reason?: MatchFeedbackReason) {
+  store.recordMatchFeedback(sessionId.value, { ...demand }, artistId, kind, reason)
+  if (kind === 'contact_intent') contactSelections.value[artistId] = true
+  else feedbackSelections.value[artistId] = kind
+}
+function unsuitable(artistId: string) {
+  const reasons: Array<{ label: string; value: MatchFeedbackReason }> = [{ label: '预算不合适', value: 'budget' }, { label: '风格不合适', value: 'style' }, { label: '地区不方便', value: 'location' }, { label: '服务内容不符合', value: 'service' }, { label: '其他原因', value: 'other' }]
+  uni.showActionSheet({ itemList: reasons.map((reason) => reason.label), success: ({ tapIndex }) => { const reason = reasons[tapIndex]; if (reason) feedback(artistId, 'not_suitable', reason.value) } })
+}
+function goDiscover() { uni.switchTab({ url: '/pages/works/index' }) }
+function contact(artistId: string) { feedback(artistId, 'contact_intent'); navigate('/pages/artist/index', { id: artistId }) }
+function clearFeedback() {
+  uni.showModal({ title: '清除本地匹配反馈', content: '清除当前设备保存的反馈与同类偏好，下次匹配将使用公开资料和当前需求。', confirmText: '清除', confirmColor: '#AA566F', success: ({ confirm }) => { if (confirm) { store.clearMatchFeedback(); feedbackSelections.value = {}; contactSelections.value = {}; uni.showToast({ title: '本地反馈已清除', icon: 'none' }) } } })
+}
+</script>
+
+<template>
+  <view class="page match-page">
+    <MakeupToolHeader back title="需求匹配"/>
+    <PageIntro kicker="FIND YOUR MATCH" title="找个合适的方案" icon="sparkle" />
+    <GenderProfileNotice purpose="match" />
+    <text class="gender-match-note">优先匹配同性化妆师，也会展示明确愿意服务所有消费者的异性化妆师。性别来自本人填写，不根据需求文字、昵称或头像推断。</text>
+    <view class="demand-input surface">
+      <text class="field-label">说说这次的需求</text>
+      <RegisteredInputGuard kind="textarea"><textarea v-model="text" class="textarea" aria-label="妆造需求，最多500字" :disabled="!isRegistered() || (parsing)" maxlength="500" placeholder="例如：周六毕业照，3 人，每人 300 元，想要自然妆和简单发型。"/></RegisteredInputGuard>
+      <text class="text-counter">{{ text.length }}/500</text>
+      <label class="ai-consent" :class="{ 'ai-consent--disabled': !status.configured }" @tap="registeredUiAction(toggleAi, $event)"><RegisteredInputGuard kind="checkbox"><checkbox :checked="useAi" :disabled="!isRegistered() || (!status.configured || parsing)" color="#AA566F"/></RegisteredInputGuard><view><text>用 DeepSeek 整理需求</text><text>可选 · 默认本地整理</text></view></label>
+      <button class="assistant-info-toggle" @tap="registeredUiAction(() => { showAssistantInfo = !showAssistantInfo })">了解需求整理与隐私 <XiamiIcon name="chevron-down" :size="14"/></button><view v-if="showAssistantInfo" class="assistant-info"><text>主动勾选后，将本次需求文字与公开的地区、风格和场景选项发送给 DeepSeek，不附带化妆师联系方式。连接失败时改用本地规则，需求卡仍可编辑。请勿填写敏感信息。</text><view class="assistant-status"><BrandLoading v-if="statusLoading" variant="inline" label="正在检查 AI 服务" /><text v-else>{{ status.configured ? 'AI 可用 · 由你选择是否使用' : statusError ? 'AI 状态暂不可用 · 仍可本地整理与匹配' : '当前使用本地规则 · 可直接编辑需求卡' }}</text><button v-if="!statusLoading" :disabled="isRegistered() && (parsing)" @tap="registeredUiAction(loadAssistantStatus, $event)">{{ statusError ? '重试' : '重新检查' }}</button></view></view>
+      <MakeupToolButton :loading="parsing" loading-label="正在整理妆造需求" @tap="registeredUiAction(parse, $event)">整理需求</MakeupToolButton>
+      <text v-if="parsed" class="source-note">{{ parsed.source === 'ai' ? '本次文字由 DeepSeek 辅助整理；请核对结果。' : '本次文字使用本地规则整理；请核对或补充结果。' }}</text>
+      <text v-if="notice" class="parse-notice">{{ notice }}</text>
+      <view v-if="parsed?.questions.length" class="parse-questions"><text>整理时发现以下内容需要核对：</text><text v-for="question in parsed.questions" :key="question">· {{ question }}</text></view>
+    </view>
+
+    <button v-if="!showDemand && !confirmed" class="manual-entry" @tap="registeredUiAction(() => { showDemand = true })">直接填写需求卡 <XiamiIcon name="arrow-right" :size="16"/></button><view v-if="confirmed && !showDemand" class="demand-summary surface"><view><text>{{ store.areaName(demand.areaId) }} · {{ demand.scene }}</text><text>{{ demand.style || '不限风格' }} · {{ demand.people }} 人 · {{ demand.budgetPerPerson === undefined ? '预算未定' : `每人 ¥${demand.budgetPerPerson}` }}</text></view><button @tap="registeredUiAction(() => { showDemand = true })">修改需求 <XiamiIcon name="edit" :size="16"/></button></view><view v-if="showDemand" class="demand-card">
+      <view class="card-heading"><text>核对需求卡</text><text>地区和场景必选；其余可按实际补充</text></view>
+      <view class="field-pair"><view><text class="field-label">服务地区 *</text><CampusAreaPicker :areas="store.config.areas" :model-value="demand.areaId" :disabled="parsing" @select="registeredUiAction((id) => { demand.areaId = id }, $event)" /></view><view><text class="field-label">服务场景 *</text><RegisteredInputGuard kind="picker"><picker :disabled="!isRegistered() || (parsing)" :range="scenes" :value="Math.max(0, scenes.indexOf(demand.scene))" @change="registeredUiAction(() => { demand.scene = Number($event.detail.value) === 0 ? '' : scenes[Number($event.detail.value)] || '' })"><view class="input picker-value">{{ demand.scene || '请选择场景' }}<XiamiIcon name="chevron-down" :size="16"/></view></picker></RegisteredInputGuard></view></view>
+      <text class="field-label">妆容风格</text><RegisteredInputGuard kind="picker"><picker :disabled="!isRegistered() || (parsing)" :range="styles" :value="Math.max(0, styles.indexOf(demand.style))" @change="registeredUiAction(() => { demand.style = Number($event.detail.value) === 0 ? '' : styles[Number($event.detail.value)] || '' })"><view class="input picker-value">{{ demand.style || '不限风格' }}<XiamiIcon name="chevron-down" :size="16"/></view></picker></RegisteredInputGuard>
+      <view class="field-pair"><view><text class="field-label">每人预算（元，可选）</text><RegisteredInputGuard kind="input"><input :disabled="!isRegistered() || (parsing)" :value="demand.budgetPerPerson ?? ''" aria-label="每人预算，元" class="input" type="digit" placeholder="预算未定" @input="registeredUiAction(() => { setNumber('budgetPerPerson', $event) })"/></RegisteredInputGuard></view><view><text class="field-label">服务人数 *</text><RegisteredInputGuard kind="input"><input :disabled="!isRegistered() || (parsing)" :value="demand.people || ''" aria-label="服务人数" class="input" type="number" placeholder="请填写人数" @input="registeredUiAction(() => { setNumber('people', $event) })"/></RegisteredInputGuard></view></view>
+      <text class="default-note">人数默认 1 人，请按实际需求核对。不同计费单位的费用需另行确认。</text>
+      <button class="details-toggle" @tap="registeredUiAction(() => { showDetails = !showDetails })"><text>日期、发型与上门</text><XiamiIcon :name="showDetails ? 'close' : 'chevron-down'" :size="16"/></button><text v-if="!showDetails" class="detail-summary">{{ [demand.date, demand.finishTime ? `完成时间 ${demand.finishTime}` : '', demand.needsHair === true ? '需要发型' : demand.needsHair === false ? '只需妆面' : '', demand.onSite === true ? '需要上门' : demand.onSite === false ? '无需上门' : '', demand.notes ? '含补充需求' : ''].filter(Boolean).join(' · ') || '可按实际需要补充' }}</text><view v-if="showDetails" class="demand-details"><view class="field-pair"><view><view class="optional-heading"><text class="field-label">日期（可选）</text><button v-if="demand.date" aria-label="清除日期" @tap="registeredUiAction(() => { demand.date = undefined })">清除</button></view><RegisteredInputGuard kind="picker"><picker :disabled="!isRegistered() || (parsing)" mode="date" :value="demand.date || ''" @change="registeredUiAction(() => { demand.date = $event.detail.value })"><view class="input picker-value">{{ demand.date || '日期未定' }}<XiamiIcon name="chevron-down" :size="16"/></view></picker></RegisteredInputGuard></view><view><view class="optional-heading"><text class="field-label">完成时间（可选）</text><button v-if="demand.finishTime" aria-label="清除完成时间" @tap="registeredUiAction(() => { demand.finishTime = undefined })">清除</button></view><RegisteredInputGuard kind="picker"><picker :disabled="!isRegistered() || (parsing)" mode="time" :value="demand.finishTime || ''" @change="registeredUiAction(() => { demand.finishTime = $event.detail.value })"><view class="input picker-value">{{ demand.finishTime || '时间未定' }}<XiamiIcon name="chevron-down" :size="16"/></view></picker></RegisteredInputGuard></view></view>
+      <view class="field-pair"><view><text class="field-label">发型需求</text><RegisteredInputGuard kind="picker"><picker :disabled="!isRegistered() || (parsing)" :range="hairOptions" :value="demand.needsHair === true ? 1 : demand.needsHair === false ? 2 : 0" @change="registeredUiAction(() => { setTriState('needsHair', $event) })"><view class="input picker-value">{{ hairOptions[demand.needsHair === true ? 1 : demand.needsHair === false ? 2 : 0] }}<XiamiIcon name="chevron-down" :size="16"/></view></picker></RegisteredInputGuard></view><view><text class="field-label">上门需求</text><RegisteredInputGuard kind="picker"><picker :disabled="!isRegistered() || (parsing)" :range="onSiteOptions" :value="demand.onSite === true ? 1 : demand.onSite === false ? 2 : 0" @change="registeredUiAction(() => { setTriState('onSite', $event) })"><view class="input picker-value">{{ onSiteOptions[demand.onSite === true ? 1 : demand.onSite === false ? 2 : 0] }}<XiamiIcon name="chevron-down" :size="16"/></view></picker></RegisteredInputGuard></view></view>
+      <text class="field-label">补充需求（可选）</text><RegisteredInputGuard kind="textarea"><textarea v-model="demand.notes" :disabled="!isRegistered() || (parsing)" aria-label="补充需求" class="textarea demand-notes" maxlength="500" placeholder="例如：集合地点、妆容偏好和特殊服务要求"/></RegisteredInputGuard></view>
+      <text v-if="validationNotice" class="validation-note">{{ validationNotice }}</text>
+      <MakeupToolButton class="confirm-button" :disabled="isRegistered() && (Boolean(validationNotice) || parsing)" @tap="registeredUiAction(confirmDemand, $event)">{{ confirmed ? '重新确认本次需求' : '确认需求，查看方案' }}</MakeupToolButton>
+    </view>
+
+    <view v-if="confirmed" class="matches">
+      <view class="section-heading"><text class="section-heading__title">匹配方案</text><text class="muted">{{ candidateRows.length }} 个</text></view>
+      <text class="matches-note">根据公开资料与本设备同类反馈匹配。费用为参考；时间、档期和待确认项目请联系核实。</text>
+      <BrandLoading v-if="store.loading" label="正在准备公开资料" />
+      <EmptyState v-else-if="store.loadError" title="公开资料暂未加载" :description="store.loadError" action="重新加载" @action="registeredUiAction(store.loadPublicCatalog, $event)"/>
+      <EmptyState v-else-if="validationNotice" title="需求尚未确认完整" :description="validationNotice"/>
+      <EmptyState v-else-if="!candidateRows.length" title="暂时没有合适方案" description="试试调整条件，或去发现页看看。" action="去发现" @action="registeredUiAction(goDiscover, $event)"/>
+      <view v-else class="candidate-list"><MatchCandidateCard v-for="row in candidateRows" :key="`${row.artist.id}-${row.candidate.serviceId}-${row.work?.id || 'no-work'}`" :candidate="row.candidate" :artist="row.artist" :service="row.service" :work="row.work" :area-name="store.areaName(demand.areaId)" :suitability="feedbackSelections[row.artist.id]" :contact-intent="contactSelections[row.artist.id]" @suitable="registeredUiAction(() => { feedback(row.artist.id, 'suitable') })" @unsuitable="registeredUiAction(() => { unsuitable(row.artist.id) })" @contact="registeredUiAction(() => { contact(row.artist.id) })" @artist="registeredUiAction(() => { navigate('/pages/artist/index', { id: row.artist.id }) })" @work="registeredUiAction(() => { row.work && navigate('/pages/works/detail', { id: row.work.id }) })"/></view>
+    </view>
+
+    <button class="feedback-toggle" @tap="registeredUiAction(() => { showFeedback = !showFeedback })"><text>本机匹配反馈</text><XiamiIcon :name="showFeedback ? 'close' : 'chevron-down'" :size="16"/></button><view v-if="showFeedback" class="feedback-summary surface"><view class="card-heading"><text>本机匹配反馈</text><text>仅为本地使用记录；不代表全站经营数据</text></view><view class="feedback-summary__numbers"><view><text>{{ summary.sessions }}</text><text>反馈会话</text></view><view><text>{{ summary.suitable }}</text><text>合适</text></view><view><text>{{ summary.unsuitable }}</text><text>不合适</text></view><view><text>{{ summary.contactIntent }}</text><text>联系意向</text></view></view><button @tap="registeredUiAction(clearFeedback, $event)">清除本地匹配反馈</button></view>
+  </view>
+</template>
+
+<style scoped lang="scss">
+.gender-match-note { display: block; margin: 22rpx 0; color: var(--makeup-secondary); font-size: 13px; line-height: 1.6; }
+.match-page { padding-bottom: calc(64rpx + var(--makeup-safe-bottom)); }
+.intro { margin: 16rpx 0 24rpx; display: flex; flex-direction: column; gap: 8rpx; color: var(--makeup-secondary); font-size: 13px; }
+.intro__title { color: var(--makeup-text); font-size: 18px; font-weight: 750; }
+.demand-input, .demand-card, .feedback-summary { margin-bottom: 24rpx; padding: 24rpx; }
+.demand-input > .field-label { margin-top: 0; }
+.demand-input .textarea { min-height: 200rpx; padding: 20rpx; font-size: 13px; }
+.text-counter { display: block; margin-top: 8rpx; color: var(--makeup-secondary); font-size: 12px; text-align: right; }
+.ai-consent { margin: 16rpx 0 12rpx; display: flex; align-items: flex-start; gap: 12rpx; }
+.ai-consent checkbox { flex: none; }
+.ai-consent > view { display: flex; flex-direction: column; gap: 6rpx; font-size: 13px; }
+.ai-consent > view text:last-child { color: var(--makeup-secondary); font-size: 12px; }
+.ai-consent--disabled > view text:first-child { color: var(--makeup-secondary); }
+.assistant-status { min-height: 52rpx; margin-bottom: 18rpx; display: flex; align-items: center; gap: 12rpx; color: var(--makeup-sage-deep); font-size: 12px; }
+.assistant-status > text { flex: 1; }
+.assistant-status button { min-height: 72rpx; margin: 0; padding: 12rpx; background: transparent; color: var(--makeup-sage-deep); font-size: 12px; }
+.source-note, .parse-notice { display: block; margin-top: 14rpx; font-size: 12px; }
+.source-note { color: var(--makeup-secondary); }
+.parse-notice { padding: 16rpx; border-radius: 16rpx; background: var(--makeup-sky-soft); color: var(--makeup-text); }
+.parse-questions { margin-top: 14rpx; display: flex; flex-direction: column; gap: 6rpx; color: var(--makeup-secondary); font-size: 12px; }
+.card-heading { display: flex; flex-direction: column; gap: 6rpx; }
+.card-heading > text:first-child { font-size: 15px; font-weight: 750; }
+.card-heading > text:last-child { color: var(--makeup-secondary); font-size: 12px; }
+.field-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16rpx; }
+.field-pair > view { min-width: 0; }
+.demand-card .field-label { margin: 24rpx 0 10rpx; font-size: 12px; }
+.demand-card .input { min-height: 88rpx; padding: 20rpx 16rpx; border-radius: 20rpx; font-size: 13px; }
+.picker-value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.default-note { display: block; margin-top: 12rpx; color: var(--makeup-secondary); font-size: 12px; }
+.optional-heading { display: flex; align-items: baseline; justify-content: space-between; }
+.optional-heading button { min-height: 72rpx; margin: 0; padding: 10rpx 0 10rpx 8rpx; background: transparent; color: var(--makeup-sage-deep); font-size: 12px; }
+.demand-notes { min-height: 144rpx; padding: 20rpx; font-size: 13px; }
+.validation-note { display: block; margin: 14rpx 0 0; color: var(--makeup-error); font-size: 12px; }
+.confirm-button { margin-top: 22rpx; }
+.matches .section-heading { margin: 32rpx 0 12rpx; }
+.matches .section-heading__title { font-size: 16px; }
+.matches-note { display: block; margin-bottom: 20rpx; color: var(--makeup-secondary); font-size: 12px; }
+.candidate-list { display: flex; flex-direction: column; gap: 22rpx; }
+.feedback-summary { margin-top: 28rpx; }
+.feedback-summary__numbers { margin-top: 20rpx; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12rpx; }
+.feedback-summary__numbers > view { display: flex; flex-direction: column; gap: 4rpx; align-items: center; }
+.feedback-summary__numbers > view text:first-child { font-size: 16px; font-weight: 700; }
+.feedback-summary__numbers > view text:last-child { color: var(--makeup-secondary); font-size: 12px; }
+.feedback-summary > button { width: 100%; min-height: 88rpx; margin: 20rpx 0 0; padding: 12rpx; border-top: 2rpx solid var(--makeup-border); border-radius: 0; background: transparent; color: var(--makeup-secondary); font-size: 12px; }
+
+.intro { margin: 26rpx 0; font-size: 15px; line-height: 1.6; }
+.intro__eyebrow { font-size: 12px; letter-spacing: 3rpx; color: var(--makeup-primary); }
+.intro__title { font-size: 21px; }
+.demand-input { padding: 24rpx; border-radius: 12rpx; }
+.demand-input .textarea { min-height: 236rpx; font-size: 15px; line-height: 1.6; }
+.ai-consent { margin: 20rpx 0 0; }
+.ai-consent > view { font-size: 15px; }
+.ai-consent > view text:last-child { font-size: 13px; }
+.assistant-info-toggle { min-height: 88rpx; margin: 0 0 14rpx; padding: 0; display: flex; align-items: center; gap: 8rpx; background: transparent; color: var(--makeup-secondary); text-align: left; font-size: 13px; }
+.assistant-info { padding: 0 0 18rpx; color: var(--makeup-secondary); font-size: 13px; }
+.assistant-status { font-size: 13px; margin: 16rpx 0 0; }
+.manual-entry { width: 100%; min-height: 96rpx; padding: 0; margin: 0; display: flex; align-items: center; justify-content: center; gap: 12rpx; background: transparent; color: var(--makeup-primary); font-size: 15px; }
+.demand-card { margin: 24rpx 0; padding: 0; }
+.card-heading > text:first-child { font-size: 17px; }
+.card-heading > text:last-child { font-size: 13px; }
+.demand-card .field-label { font-size: 15px; }
+.demand-card .input { border-radius: 12rpx; font-size: 15px; }
+.demand-summary { display: flex; align-items: center; gap: 12rpx; padding: 24rpx; }
+.demand-summary > view { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8rpx; }
+.demand-summary > view > text:first-child { font-size: 15px; font-weight: 700; }
+.demand-summary > view > text:last-child { font-size: 13px; color: var(--makeup-secondary); }
+.demand-summary > button { min-height: 88rpx; margin: 0; padding: 10rpx 0 10rpx 12rpx; display: flex; align-items: center; gap: 8rpx; background: transparent; color: var(--makeup-primary); font-size: 13px; }
+.details-toggle, .feedback-toggle { width: 100%; min-height: 96rpx; margin: 20rpx 0 0; padding: 14rpx 0; display: flex; align-items: center; justify-content: space-between; gap: 10rpx; border-top: 1rpx solid var(--makeup-border); border-radius: 0; background: transparent; color: var(--makeup-text); text-align: left; font-size: 15px; }
+.detail-summary { display: block; color: var(--makeup-secondary); font-size: 13px; }
+.demand-notes, .matches-note, .parse-notice, .source-note, .parse-questions, .default-note, .validation-note { font-size: 15px; }
+.feedback-summary { margin: 0; padding: 24rpx; }
+.feedback-summary__numbers > view text:last-child { font-size: 13px; }
+
+.picker-value { display: flex; align-items: center; justify-content: space-between; gap: 6px; white-space: normal; }
+.picker-value :deep(.xiami-icon) { flex: none; }
+</style>

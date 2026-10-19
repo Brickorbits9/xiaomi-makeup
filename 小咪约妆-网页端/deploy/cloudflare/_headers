@@ -1,0 +1,21 @@
+# Static Pages responses only. Backend is CloudBase, not Pages Functions.
+/*
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(self), microphone=(), geolocation=()
+
+/
+  Cache-Control: no-store
+
+/index.html
+  Cache-Control: no-store
+
+/release.json
+  Cache-Control: no-store
+
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/vision/*
+  Cache-Control: public, max-age=86400, must-revalidate

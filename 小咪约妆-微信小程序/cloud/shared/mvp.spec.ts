@@ -1,0 +1,764 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createHash } from 'node:crypto'
+import { AccountStatus, BookingStatus, CampaignStatus, ErrorCode, FeedbackReason, ReviewStatus, UserRole, type ApiResult, type ArtistProfile, type AuthSession, type AvailabilityBlock, type Booking, type Campaign, type ClientRecord, type FeedbackReport, type ManagedAccount, type PlatformNotification, type PublicCatalog, type SessionUser, type Work } from '@makeup-tool/contracts'
+import { bookingCalendarDate, toBookingInstant } from '@makeup-tool/validation'
+
+const memory = vi.hoisted(() => {
+  const collections = new Map<string, Map<string, Record<string, unknown>>>()
+  const context = { openid: 'new-publisher', source: 'wx_client' }
+  const faults = { usageUnavailable: false, visitorWrite: false, beforeTransaction: undefined as (() => void) | undefined }
+  let transactionTail = Promise.resolve()
+  process.env.ADMIN_OPENIDS = 'test-admin'
+  const records = (name: string) => { if (!collections.has(name)) collections.set(name, new Map()); return collections.get(name)! }
+  const database = {
+    collection(name: string) {
+      let filter: Record<string, unknown> = {}, offset = 0, size = 100
+      const orders: Array<{ field: string; direction: string }> = []
+      const ref = {
+        where(value: Record<string, unknown>) { filter = value; return ref },
+        orderBy(field: string, direction: string) { orders.push({ field, direction }); return ref },
+        skip(value: number) { offset = value; return ref }, limit(value: number) { size = value; return ref },
+        async get() {
+          const items = [...records(name).values()].filter((item) => Object.entries(filter).every(([key, value]) => item[key] === value))
+          items.sort((a, b) => { for (const { field, direction } of orders) { const result = String(a[field] ?? '').localeCompare(String(b[field] ?? '')) * (direction === 'asc' ? 1 : -1); if (result) return result }; return 0 })
+          return { data: structuredClone(items.slice(offset, offset + size)) }
+        },
+        doc(id: string) {
+          return {
+            async get() { if (name === 'assistantUsage' && faults.usageUnavailable) throw new Error('assistantUsage collection is unavailable'); const data = records(name).get(id); if (!data) throw new Error(`document with _id ${id} does not exist`); return { data: structuredClone(data) } },
+            async set({ data }: { data: Record<string, unknown> }) { if (name === 'assistantUsage' && id.startsWith('visitor-') && faults.visitorWrite) throw new Error('quota write failed'); records(name).set(id, { ...structuredClone(data), _id: id }); return { data: {} } },
+            async update({ data }: { data: Record<string, unknown> }) { const current = records(name).get(id); if (!current) throw new Error('document not exist'); records(name).set(id, { ...current, ...structuredClone(data) }); return { data: {} } },
+            async remove() { records(name).delete(id); return { data: {} } },
+          }
+        },
+        async add({ data }: { data: Record<string, unknown> }) { const id = `audit-${records(name).size}`; records(name).set(id, { ...structuredClone(data), _id: id }); return { data: { _id: id } } },
+      }
+      return ref
+    },
+    async runTransaction<T>(handler: (transaction: unknown) => Promise<T>) {
+      const previous = transactionTail
+      let release = () => {}
+      transactionTail = new Promise<void>((resolve) => { release = resolve })
+      await previous
+      const hook = faults.beforeTransaction; faults.beforeTransaction = undefined; hook?.()
+      const snapshot = structuredClone(collections)
+      try { return await handler(database) }
+      catch (error) { collections.clear(); for (const [name, items] of snapshot) collections.set(name, items); throw error }
+      finally { release() }
+    },
+    command: { inc: (value: number) => value },
+  }
+  const phoneApi = vi.fn(async ({ code }: { code: string }) => { if (code !== 'test-phone') throw new Error('invalid code'); const suffix = Array.from(context.openid).reduce((value, char) => (value * 31 + char.charCodeAt(0)) % 100000000, 0); return { phoneInfo: { purePhoneNumber: `138${String(suffix).padStart(8, '0')}`, countryCode: '86', watermark: { appid: 'test-app' } } } })
+  const messageApi = vi.fn(async () => ({ errCode: 0 }))
+  return { collections, context, faults, records, database, phoneApi, messageApi }
+})
+
+vi.mock('wx-server-sdk', () => ({ default: { DYNAMIC_CURRENT_ENV: 'test', init: vi.fn(), database: () => memory.database, getWXContext: () => ({ OPENID: memory.context.openid, APPID: 'test-app', SOURCE: memory.context.source }), openapi: { phonenumber: { getPhoneNumber: memory.phoneApi }, subscribeMessage: { send: memory.messageApi } } } }))
+
+import { main as auth } from '../functions/auth/index'
+import { sessionUser } from './runtime'
+import type { CloudUser } from './runtime'
+import { main as publisher } from '../functions/publisher/index'
+import { main as publicCatalog } from '../functions/public/index'
+import { main as admin } from '../functions/admin/index'
+import { main as feedback } from '../functions/feedback/index'
+import { main as assistant } from '../functions/assistant/index'
+import { assistantDailyLimits, reserveAssistantUsage } from './assistantUsage'
+import { main as bookingMain } from '../functions/booking/index'
+import { main as calendar } from '../functions/calendar/index'
+import { main as customer } from '../functions/customer/index'
+import { main as notification } from '../functions/notification/index'
+import { main as operations } from '../functions/operations/index'
+import { main as reminder } from '../functions/reminder/index'
+import { runReminders } from './reminders'
+
+type Main = (event: { action: string; payload: unknown }, context: { requestId: string }) => Promise<ApiResult<unknown>>
+async function call<T>(main: Main, action: string, payload: unknown = {}): Promise<T> {
+  const result = await main({ action, payload }, { requestId: 'test-request' })
+  expect(result.ok, result.ok ? undefined : result.error.message).toBe(true)
+  if (!result.ok) throw new Error(result.error.message)
+  return result.data as T
+}
+async function failure(main: Main, action: string, payload: unknown = {}) {
+  const result = await main({ action, payload }, { requestId: 'test-request' })
+  expect(result.ok).toBe(false)
+  if (result.ok) throw new Error('expected failure')
+  return result.error
+}
+async function loginPublisher() { const session = await call<AuthSession>(auth, 'loginPublisher'); await call(auth, 'bindPhone', { code: 'test-phone' }); await call(auth, 'saveProfile', { gender: 'female', nickname: '测试化妆师', avatar: '', bio: '' }); return session }
+const profileForm = () => ({ serviceGenderScope: 'all', displayName: '测试妆造', avatar: 'cloud://test/avatar.png', bio: '服务校园写真与社团演出的测试资料。', areaIds: ['sysu-zhuhai'], styles: ['写真妆'], scenes: ['写真拍摄'], referencePrice: 300, services: [{ id: 'service', name: '写真妆', description: '妆面与简单发型', referencePrice: 300, priceUnit: '次', durationMinutes: 60, inclusions: ['简单发型'], supportsOnSite: true, maxPeople: 3 }], serviceNotes: '', contacts: { wechatId: 'consented_wechat', phone: '13800000001', showWechat: true, showPhone: false, contactConsentAt: '2026-10-08T01:00:00.000Z' } })
+const workForm = () => ({ image: 'cloud://test/work.png', title: '清透写真妆', description: '测试用清透写真妆，包含简单发型。', tags: ['自然'], style: '写真妆', scene: '写真拍摄', areaId: 'sysu-zhuhai', referencePrice: 300, rightsConfirmed: true })
+
+beforeEach(() => {
+  process.env.ADMIN_PHONES = ''
+  process.env.ADMIN_OPENIDS = 'test-admin'
+  memory.collections.clear(); memory.context.openid = 'new-publisher'; memory.context.source = 'wx_client'; memory.faults.usageUnavailable = false; memory.faults.visitorWrite = false; memory.faults.beforeTransaction = undefined; memory.phoneApi.mockClear(); memory.messageApi.mockClear()
+  memory.records('appConfig').set('main', { _id: 'main', id: 'main', defaultAreaId: 'sysu-zhuhai', areas: [{ id: 'sysu-zhuhai', name: '广州中大珠海', shortName: '中大珠海', city: '广州', enabled: true }], styleTags: ['写真妆'], sceneTags: ['写真拍摄'], priceRanges: [], supportNotice: '', updatedAt: '2026-10-08T00:00:00.000Z' })
+  memory.records('users').set('admin-user', { _id: 'admin-user', id: 'admin-user', openid: 'test-admin', role: UserRole.ADMIN, status: AccountStatus.ACTIVE, phone: '13800000001', phoneBoundAt: '2026-10-08T00:00:00.000Z', createdAt: '2026-10-08T00:00:00.000Z' })
+})
+
+describe('CloudBase private personal identity', () => {
+  const personalInput = { gender: 'female', nickname: '小咪', avatar: '/static/avatars/sage.svg', bio: '喜欢自然妆和校园写真' }
+
+  it.each([UserRole.CONSUMER, UserRole.PUBLISHER, UserRole.ADMIN])('persists only the phone-bound %s account owner identity and returns it on login/me', async (role) => {
+    const { user: artist, profile } = await artistFixture()
+    const businessBefore = structuredClone(memory.records('artistProfiles').get(profile.id))
+    let owner = artist
+    if (role === UserRole.CONSUMER) owner = (await consumerFixture()).user
+    if (role === UserRole.ADMIN) {
+      memory.context.openid = 'test-admin'
+      owner = await call<SessionUser>(auth, 'me')
+    }
+    const result = await call<SessionUser>(auth, 'saveProfile', { ...personalInput, id: 'foreign-user', userId: 'foreign-user', openid: 'forged-openid', phone: '13900000000', role: UserRole.ADMIN, status: AccountStatus.DISABLED, updatedAt: 'forged', personalProfile: { gender: 'female', nickname: '伪造' } })
+    expect(result).toMatchObject({ id: owner.id, role, personalProfile: { ...personalInput, updatedAt: expect.any(String) } })
+    expect(result).not.toHaveProperty('openid'); expect(result).not.toHaveProperty('phone')
+    const stored = memory.records('users').get(owner.id)!
+    expect(stored.personalProfile).toEqual(result.personalProfile)
+    expect(stored.openid).not.toBe('forged-openid'); expect(stored.phone).not.toBe('13900000000')
+    expect(stored.status).toBe(AccountStatus.ACTIVE)
+    expect(memory.records('users').has('foreign-user')).toBe(false)
+    expect(memory.records('artistProfiles').get(profile.id)).toEqual(businessBefore)
+    expect((await call<SessionUser>(auth, 'me')).personalProfile).toEqual(result.personalProfile)
+    expect((await call<AuthSession>(auth, 'login', { role })).user.personalProfile).toEqual(result.personalProfile)
+    expect(sessionUser(stored as unknown as CloudUser)).not.toHaveProperty('personalProfile')
+    memory.context.openid = 'test-admin'
+    expect((await call<ManagedAccount[]>(operations, 'accounts')).some((item) => 'personalProfile' in item)).toBe(false)
+  })
+
+  it('rejects missing login, unbound phones and unsafe avatars before writing any identity', async () => {
+    memory.context.openid = 'no-account'
+    expect((await failure(auth, 'saveProfile', personalInput)).code).toBe(ErrorCode.AUTH_REQUIRED)
+    const { user } = await call<AuthSession>(auth, 'login', { role: UserRole.CONSUMER })
+    expect((await failure(auth, 'saveProfile', personalInput)).code).toBe(ErrorCode.PERMISSION_DENIED)
+    expect(memory.records('users').get(user.id)).not.toHaveProperty('personalProfile')
+    await call(auth, 'bindPhone', { code: 'test-phone' })
+    for (const input of [{ ...personalInput, nickname: '咪' }, { ...personalInput, bio: '字'.repeat(81) }, { ...personalInput, avatar: 'javascript:alert(1)' }, { ...personalInput, avatar: 'https://evil.test/uploads/avatar.jpg' }, { ...personalInput, avatar: 'cloud://test/private/avatar.png' }, { ...personalInput, avatar: 'wxfile://tmp/avatar.jpg' }]) expect((await failure(auth, 'saveProfile', input)).code).toBe(ErrorCode.VALIDATION_ERROR)
+    expect(memory.records('users').get(user.id)).not.toHaveProperty('personalProfile')
+    const avatar = 'cloud://environment.bucket/uploads/1760000000000-photo.png'
+    expect((await call<SessionUser>(auth, 'saveProfile', { ...personalInput, avatar })).personalProfile?.avatar).toBe(avatar)
+  })
+
+  it.each([AccountStatus.DISABLED, 'FROZEN', 'DEACTIVATED'])('blocks %s account writes and reads', async (status) => {
+    const { user: owner } = await consumerFixture()
+    memory.records('users').get(owner.id)!.status = status
+    expect((await failure(auth, 'saveProfile', personalInput)).code).toBe(ErrorCode.PERMISSION_DENIED)
+    expect((await failure(auth, 'me')).code).toBe(ErrorCode.PERMISSION_DENIED)
+    expect(memory.records('users').get(owner.id)?.personalProfile).toMatchObject({ nickname: '测试消费者', gender: 'female' })
+  })
+
+  it('checks account activity and verified phone again inside the save transaction', async () => {
+    const { user: owner } = await consumerFixture()
+    expect(memory.records('users').has(owner.id)).toBe(true)
+    memory.faults.beforeTransaction = () => { memory.records('users').get(owner.id)!.status = AccountStatus.DISABLED }
+    expect((await failure(auth, 'saveProfile', personalInput)).code).toBe(ErrorCode.PERMISSION_DENIED)
+    expect(memory.records('users').get(owner.id)?.personalProfile).toMatchObject({ nickname: '测试消费者', gender: 'female' })
+    memory.records('users').get(owner.id)!.status = AccountStatus.ACTIVE
+    memory.faults.beforeTransaction = () => { delete memory.records('users').get(owner.id)!.phoneBoundAt }
+    expect((await failure(auth, 'saveProfile', personalInput)).code).toBe(ErrorCode.PERMISSION_DENIED)
+    expect(memory.records('users').get(owner.id)?.personalProfile).toMatchObject({ nickname: '测试消费者', gender: 'female' })
+  })
+})
+
+describe('persistent Cloud AI daily quotas', () => {
+  const day = new Date('2026-10-08T01:00:00.000Z')
+  const assistantConfig = { areas: [{ id: 'sysu-zhuhai', name: '广州中大珠海', shortName: '中大珠海', enabled: true }], styleTags: ['写真妆'], sceneTags: ['写真拍摄'] }
+
+  it('does not access quota records for status, local rules, missing provider or invalid requests', async () => {
+    vi.stubEnv('DEEPSEEK_API_KEY', 'unit-test-placeholder')
+    const transport = vi.fn()
+    vi.stubGlobal('fetch', transport)
+    memory.context.openid = ''
+    expect(await call(assistant, 'status')).toMatchObject({ configured: true })
+    expect(await call(assistant, 'parse', { text: '中大珠海写真', config: assistantConfig, useAi: false })).toMatchObject({ source: 'rules' })
+    vi.stubEnv('DEEPSEEK_API_KEY', '')
+    expect(await call(assistant, 'parse', { text: '中大珠海写真', config: assistantConfig, useAi: true })).toMatchObject({ source: 'rules' })
+    vi.stubEnv('DEEPSEEK_API_KEY', 'unit-test-placeholder')
+    expect((await failure(assistant, 'parse', { text: '中大珠海写真', config: {}, useAi: true })).code).toBe(ErrorCode.VALIDATION_ERROR)
+    expect(memory.collections.has('assistantUsage')).toBe(false)
+    expect(transport).not.toHaveBeenCalled()
+  })
+
+  it('enforces the default per-visitor limit with hash-only UTC-day records and resets on the next UTC day', async () => {
+    vi.stubEnv('AI_DAILY_VISITOR_LIMIT', '')
+    vi.stubEnv('AI_DAILY_GLOBAL_LIMIT', '')
+    expect(assistantDailyLimits()).toEqual({ visitor: 20, global: 200 })
+    for (let count = 0; count < 20; count++) await reserveAssistantUsage(day)
+    await expect(reserveAssistantUsage(day)).rejects.toMatchObject({ code: ErrorCode.PERMISSION_DENIED, details: { reason: 'AI_VISITOR_DAILY_LIMIT', limit: 20, day: '2026-10-08' } })
+    const records = memory.records('assistantUsage')
+    expect(records.get('global-2026-10-08')?.count).toBe(20)
+    expect(records.size).toBe(2)
+    const visitorIds = [...records.keys()].filter((id) => id.startsWith('visitor-'))
+    expect(visitorIds[0]).toMatch(/^visitor-2026-10-08-[a-f0-9]{64}$/)
+    expect(JSON.stringify([...records.values()])).not.toContain('new-publisher')
+    for (const value of records.values()) expect(Object.keys(value).sort()).toEqual(['_id', 'count', 'day'])
+    await reserveAssistantUsage(new Date('2026-10-09T00:00:00.000Z'))
+    expect(records.get('global-2026-10-09')?.count).toBe(1)
+    expect(records.size).toBe(4)
+  })
+
+  it('shares the global limit across visitors and rejects concurrent excess attempts atomically', async () => {
+    vi.stubEnv('AI_DAILY_GLOBAL_LIMIT', '3')
+    vi.stubEnv('AI_DAILY_VISITOR_LIMIT', '20')
+    for (const openid of ['visitor-a', 'visitor-b', 'visitor-c']) { memory.context.openid = openid; await reserveAssistantUsage(day) }
+    memory.context.openid = 'visitor-d'
+    await expect(reserveAssistantUsage(day)).rejects.toMatchObject({ details: { reason: 'AI_GLOBAL_DAILY_LIMIT', limit: 3 } })
+    expect(memory.records('assistantUsage').size).toBe(4)
+    memory.records('assistantUsage').clear()
+    vi.stubEnv('AI_DAILY_GLOBAL_LIMIT', '5')
+    vi.stubEnv('AI_DAILY_VISITOR_LIMIT', '3')
+    const results = await Promise.allSettled(Array.from({ length: 12 }, () => reserveAssistantUsage(day)))
+    expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(3)
+    expect(results.filter((result) => result.status === 'rejected')).toHaveLength(9)
+    expect(memory.records('assistantUsage').get('global-2026-10-08')?.count).toBe(3)
+    expect([...memory.records('assistantUsage').values()].map((value) => value.count)).toEqual([3, 3])
+  })
+
+  it('reserves before the provider call, blocks excess provider calls and counts failed attempts', async () => {
+    vi.stubEnv('DEEPSEEK_API_KEY', 'unit-test-placeholder')
+    vi.stubEnv('AI_DAILY_VISITOR_LIMIT', '1')
+    vi.stubEnv('AI_DAILY_GLOBAL_LIMIT', '200')
+    const transport = vi.fn().mockRejectedValue(new Error('provider unavailable'))
+    vi.stubGlobal('fetch', transport)
+    expect(await call(assistant, 'parse', { text: '中大珠海写真', config: assistantConfig, useAi: true })).toMatchObject({ source: 'rules' })
+    expect((await failure(assistant, 'parse', { text: '再试一次', config: assistantConfig, useAi: true })).code).toBe(ErrorCode.PERMISSION_DENIED)
+    expect(transport).toHaveBeenCalledTimes(1)
+    expect([...memory.records('assistantUsage').values()].map((value) => value.count)).toEqual([1, 1])
+  })
+
+  it('rolls back both counters on a write failure and never bypasses a missing collection', async () => {
+    memory.faults.visitorWrite = true
+    await expect(reserveAssistantUsage(day)).rejects.toThrow('quota write failed')
+    expect(memory.records('assistantUsage').size).toBe(0)
+    memory.faults.visitorWrite = false
+    memory.faults.usageUnavailable = true
+    await expect(reserveAssistantUsage(day)).rejects.toThrow('collection is unavailable')
+    expect(memory.records('assistantUsage').size).toBe(0)
+    expect(assistantDailyLimits({ AI_DAILY_VISITOR_LIMIT: '0', AI_DAILY_GLOBAL_LIMIT: 'Infinity' })).toEqual({ visitor: 20, global: 200 })
+    expect(assistantDailyLimits({ AI_DAILY_VISITOR_LIMIT: '201', AI_DAILY_GLOBAL_LIMIT: '5001' })).toEqual({ visitor: 20, global: 200 })
+  })
+})
+afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.useRealTimers() })
+
+describe('CloudBase MVP contract', () => {
+  it('handles a first publisher, rejects ownership overrides and completes moderation/public contact flow', async () => {
+    const session = await loginPublisher()
+    expect(await call<ArtistProfile | null>(publisher, 'getProfile')).toBeNull()
+    expect(await call<Work[]>(publisher, 'listWorks')).toEqual([])
+    const draft = await call<ArtistProfile>(publisher, 'saveProfile', { ...profileForm(), id: 'foreign-id', userId: 'foreign-user', status: 'APPROVED', disabled: true })
+    expect(draft.id).not.toBe('foreign-id'); expect(draft.userId).toBe(session.user.id); expect(draft.status).toBe(ReviewStatus.DRAFT)
+    expect(draft.services[0]).toMatchObject({ durationMinutes: 60, maxPeople: 3 })
+    expect(draft.avatar).toBe('cloud://test/avatar.png')
+    await call(publisher, 'submitProfile')
+    const work = await call<Work>(publisher, 'saveWork', { ...workForm(), artistId: 'foreign-artist', favoriteCount: 999 })
+    expect(work.artistId).toBe(draft.id); expect(work.favoriteCount).toBe(0)
+    await call(publisher, 'submitWork', { id: work.id })
+    expect((await call<PublicCatalog>(publicCatalog, 'getCatalog')).artists).toEqual([])
+    memory.context.openid = 'test-admin'
+    const reviewed = await call<ArtistProfile>(admin, 'moderate', { target: 'profiles', id: draft.id, status: 'APPROVED', reason: '资料完整' })
+    expect(reviewed.id).toBe(draft.id); expect(reviewed.status).toBe(ReviewStatus.APPROVED)
+    await call(admin, 'moderate', { target: 'works', id: work.id, status: 'APPROVED', reason: '作品完整' })
+    const catalog = await call<PublicCatalog>(publicCatalog, 'getCatalog')
+    expect(catalog.artists[0]?.publicContact).toEqual({ wechatId: 'consented_wechat' })
+    expect(catalog.artists[0]?.contacts).toEqual({ wechatId: '', phone: '', showWechat: false, showPhone: false })
+    expect(catalog.works.map((item) => item.id)).toEqual([work.id])
+    await call(admin, 'moderate', { target: 'publishers', id: draft.id, reason: '停用测试' })
+    expect((await call<PublicCatalog>(publicCatalog, 'getCatalog')).works).toEqual([])
+    memory.context.openid = 'new-publisher'
+    expect((await failure(auth, 'loginPublisher')).code).toBe(ErrorCode.PERMISSION_DENIED)
+    expect((await failure(publisher, 'saveProfile', profileForm())).code).toBe(ErrorCode.PERMISSION_DENIED)
+  })
+
+  it('saves partial drafts but requires complete content and explicit rights for submission', async () => {
+    await loginPublisher()
+    const partial = { ...profileForm(), displayName: '', avatar: '', bio: '', areaIds: [], styles: [], services: [] }
+    const draft = await call<ArtistProfile>(publisher, 'saveProfile', partial)
+    expect(draft.status).toBe(ReviewStatus.DRAFT)
+    expect((await failure(publisher, 'submitProfile')).code).toBe(ErrorCode.VALIDATION_ERROR)
+    await call(publisher, 'saveProfile', profileForm())
+    const work = await call<Work>(publisher, 'saveWork', { ...workForm(), title: '', image: '', rightsConfirmed: false })
+    expect(work.rightsConfirmed).toBe(false)
+    expect((await failure(publisher, 'submitWork', { id: work.id })).code).toBe(ErrorCode.VALIDATION_ERROR)
+    expect((await failure(publisher, 'saveWork', { ...workForm(), image: 'wxfile://tmp.png' })).code).toBe(ErrorCode.VALIDATION_ERROR)
+    expect((await failure(publisher, 'saveProfile', {})).code).toBe(ErrorCode.VALIDATION_ERROR)
+    expect((await failure(publisher, 'saveWork', { ...workForm(), description: '长'.repeat(301) })).code).toBe(ErrorCode.VALIDATION_ERROR)
+  })
+
+  it('walks over 100 catalog records and suppresses an account disabled independently of its profile', async () => {
+    const session = await loginPublisher()
+    const draft = await call<ArtistProfile>(publisher, 'saveProfile', profileForm())
+    memory.records('artistProfiles').get(draft.id)!.status = ReviewStatus.APPROVED
+    for (let index = 0; index < 205; index++) memory.records('works').set(`work-${index}`, { _id: `work-${index}`, id: `work-${index}`, ...workForm(), artistId: draft.id, status: ReviewStatus.APPROVED, createdAt: `2026-10-${String(index % 28 + 1).padStart(2, '0')}T00:00:00.000Z`, updatedAt: '2026-10-08T00:00:00.000Z' })
+    expect((await call<PublicCatalog>(publicCatalog, 'getCatalog')).works).toHaveLength(205)
+    expect(await call<Work[]>(publisher, 'listWorks')).toHaveLength(205)
+    memory.records('users').get(session.user.id)!.status = AccountStatus.DISABLED
+    expect((await call<PublicCatalog>(publicCatalog, 'getCatalog')).artists).toEqual([])
+  })
+
+  it('rejects legacy disabled states and stale review/feedback operations with domain errors', async () => {
+    for (const status of ['FROZEN', 'DEACTIVATED', 'DISABLED']) {
+      memory.records('users').set('existing', { id: 'existing', _id: 'existing', openid: 'new-publisher', role: UserRole.PUBLISHER, status, createdAt: '2026-10-08T00:00:00.000Z' })
+      expect((await failure(auth, 'loginPublisher')).code).toBe(ErrorCode.PERMISSION_DENIED)
+    }
+    memory.records('users').delete('existing')
+    await loginPublisher()
+    const draft = await call<ArtistProfile>(publisher, 'saveProfile', profileForm())
+    memory.context.openid = 'test-admin'
+    expect((await failure(admin, 'moderate', { target: 'profiles', id: draft.id, status: 'APPROVED', reason: '状态测试' })).code).toBe(ErrorCode.VALIDATION_ERROR)
+    expect((await failure(feedback, 'create', { targetType: 'WORK', reason: 'OTHER', description: '缺少举报对象' })).code).toBe(ErrorCode.VALIDATION_ERROR)
+    expect((await failure(feedback, 'create', { targetType: 'APP', reason: 'OTHER', description: '短' })).code).toBe(ErrorCode.VALIDATION_ERROR)
+  })
+})
+
+async function artistFixture() {
+  memory.context.openid = 'new-publisher'
+  const session = await loginPublisher()
+  const profile = await call<ArtistProfile>(publisher, 'saveProfile', profileForm())
+  memory.records('artistProfiles').get(profile.id)!.status = ReviewStatus.APPROVED
+  return { user: session.user, profile }
+}
+async function consumerFixture(openid = 'consumer-a') {
+  memory.context.openid = openid
+  const session = await call<AuthSession>(auth, 'login', { role: UserRole.CONSUMER })
+  await call<SessionUser>(auth, 'bindPhone', { code: 'test-phone' })
+  const user = await call<SessionUser>(auth, 'saveProfile', { gender: 'female', nickname: '测试消费者', avatar: '', bio: '' })
+  return { ...session, user }
+}
+function bookingForm(artistId: string, hours = 10) {
+  const day = bookingCalendarDate(new Date(Date.now() + 2 * 86400_000).toISOString())
+  return { artistId, serviceId: 'service', consumerName: '预约测试用户', startAt: toBookingInstant(day, `${String(hours).padStart(2, '0')}:00`), endAt: toBookingInstant(day, `${String(hours + 1).padStart(2, '0')}:00`), people: 1, location: '广州中大珠海图书馆', notes: '请提前准备自然妆', contactConfirmed: true, archiveConsent: true }
+}
+
+describe('CloudBase verified-phone administrator policy', () => {
+  const phone = '13800000009', otherPhone = '13800000008'
+  beforeEach(() => { process.env.ADMIN_PHONES = phone })
+  function authorizePhone(number = phone) {
+    memory.phoneApi.mockResolvedValueOnce({ phoneInfo: { purePhoneNumber: number, countryCode: '86', watermark: { appid: 'test-app' } } })
+  }
+  it.each([UserRole.CONSUMER, UserRole.PUBLISHER])('recognizes the same verified owner from either %s client and keeps existing identity', async (role) => {
+    const { user } = await call<AuthSession>(auth, 'login', { role, phone, phoneBound: true })
+    expect(user.role).toBe(role); expect(user.phoneBound).toBe(false)
+    expect((await failure(operations, 'accounts')).code).toBe(ErrorCode.PERMISSION_DENIED)
+    expect((await failure(auth, 'switchRole', { role: UserRole.CONSUMER })).code).toBe(ErrorCode.PERMISSION_DENIED)
+    authorizePhone()
+    const bound = await call<SessionUser>(auth, 'bindPhone', { code: 'verified-code', expectedPhone: phone })
+    expect(bound).toMatchObject({ id: user.id, role: UserRole.ADMIN, phoneMasked: '138****0009' })
+    expect(bound).not.toHaveProperty('phone'); expect(bound).not.toHaveProperty('openid')
+    await call(auth, 'saveProfile', { gender: 'female', nickname: '原有用户', avatar: '', bio: '保留身份资料' })
+    expect((await call<SessionUser>(auth, 'switchRole', { role: role === UserRole.CONSUMER ? UserRole.PUBLISHER : UserRole.CONSUMER })).role).toBe(UserRole.ADMIN)
+    const again = await call<AuthSession>(auth, 'login', { role })
+    expect(again.user).toMatchObject({ id: user.id, role: UserRole.ADMIN, personalProfile: { bio: '保留身份资料' } })
+    expect((await call<ManagedAccount[]>(operations, 'accounts')).some((account) => account.id === user.id)).toBe(true)
+  })
+  it('requires server phone proof and compares expected phone before any binding mutation', async () => {
+    const { user } = await call<AuthSession>(auth, 'login', { role: UserRole.CONSUMER })
+    expect((await failure(auth, 'bindPhone', { code: 'invalid', phone, role: UserRole.ADMIN })).code).toBe(ErrorCode.VALIDATION_ERROR)
+    expect((await failure(auth, 'bindPhone', { code: 'test-phone', expectedPhone: '123' })).code).toBe(ErrorCode.VALIDATION_ERROR)
+    authorizePhone()
+    expect((await failure(auth, 'bindPhone', { code: 'test-phone', expectedPhone: otherPhone })).message).toContain('不一致')
+    expect(memory.records('users').get(user.id)).not.toHaveProperty('phone')
+    expect(memory.records('phoneBindings').size).toBe(0)
+    authorizePhone(otherPhone)
+    const bound = await call<SessionUser>(auth, 'bindPhone', { code: 'test-phone', phone, phoneBound: true, role: UserRole.ADMIN })
+    expect(bound.role).toBe(UserRole.CONSUMER); expect(bound.phoneMasked).toBe('138****0008')
+  })
+  it('rechecks the current phone allowlist for every private request and revokes ADMIN when rebinding', async () => {
+    const { user } = await call<AuthSession>(auth, 'login', { role: UserRole.PUBLISHER })
+    authorizePhone(); await call(auth, 'bindPhone', { code: 'test-phone' })
+    await call(operations, 'accounts')
+    process.env.ADMIN_PHONES = otherPhone
+    expect((await failure(operations, 'accounts')).code).toBe(ErrorCode.PERMISSION_DENIED)
+    expect((await call<SessionUser>(auth, 'me')).role).toBe(UserRole.CONSUMER)
+    process.env.ADMIN_PHONES = phone
+    authorizePhone(otherPhone)
+    expect((await call<SessionUser>(auth, 'bindPhone', { code: 'test-phone' })).role).toBe(UserRole.CONSUMER)
+    expect(memory.records('users').get(user.id)!.role).toBe(UserRole.CONSUMER)
+    expect(memory.records('phoneBindings').size).toBe(1)
+    expect((await failure(operations, 'accounts')).code).toBe(ErrorCode.PERMISSION_DENIED)
+  })
+  it('ignores stored ADMIN, old openid grants and mocked identities under the configured phone policy', async () => {
+    memory.context.openid = 'test-admin'
+    expect((await failure(operations, 'accounts')).code).toBe(ErrorCode.PERMISSION_DENIED)
+    expect((await call<SessionUser>(auth, 'me')).role).toBe(UserRole.CONSUMER)
+    for (const openid of ['mock_fake', 'demo_fake']) {
+      memory.context.openid = openid
+      const { user } = await call<AuthSession>(auth, 'login', { role: UserRole.CONSUMER })
+      Object.assign(memory.records('users').get(user.id)!, { phone, phoneBoundAt: new Date().toISOString(), role: UserRole.ADMIN })
+      expect((await failure(operations, 'accounts')).code).toBe(ErrorCode.PERMISSION_DENIED)
+    }
+  })
+  it('rejects a missing or foreign app watermark before issuing a phone-based administrator grant', async () => {
+    const { user } = await call<AuthSession>(auth, 'login', { role: UserRole.CONSUMER })
+    memory.phoneApi.mockResolvedValueOnce({ phoneInfo: { purePhoneNumber: phone, countryCode: '86', watermark: { appid: '' } } })
+    expect((await failure(auth, 'bindPhone', { code: 'test-phone' })).code).toBe(ErrorCode.VALIDATION_ERROR)
+    expect(memory.records('users').get(user.id)).not.toHaveProperty('phone')
+  })
+  it('preserves a legacy verified owner when the phoneBindings migration record is missing', async () => {
+    const previous = memory.records('users').get('admin-user')!
+    previous.phone = phone
+    const { user } = await call<AuthSession>(auth, 'login', { role: UserRole.CONSUMER })
+    authorizePhone()
+    expect((await failure(auth, 'bindPhone', { code: 'test-phone' })).message).toContain('已绑定其他微信账号')
+    expect(memory.records('users').get(user.id)).not.toHaveProperty('phone')
+    expect(memory.records('phoneBindings').size).toBe(0)
+    expect(previous.openid).toBe('test-admin')
+  })
+  it('never deletes a foreign phone ownership record while replacing inconsistent legacy binding data', async () => {
+    const { user } = await call<AuthSession>(auth, 'login', { role: UserRole.CONSUMER })
+    Object.assign(memory.records('users').get(user.id)!, { phone: otherPhone, phoneBoundAt: '2026-10-08T00:00:00.000Z' })
+    const legacyBindingId = createHash('sha256').update(otherPhone).digest('hex')
+    const oldBinding = { _id: legacyBindingId, userId: 'foreign-verified-owner' }
+    memory.records('phoneBindings').set(legacyBindingId, oldBinding)
+    authorizePhone()
+    expect((await call<SessionUser>(auth, 'bindPhone', { code: 'test-phone' })).role).toBe(UserRole.ADMIN)
+    expect(memory.records('phoneBindings').get(legacyBindingId)).toEqual(oldBinding)
+    expect(memory.records('phoneBindings').size).toBe(2)
+  })
+})
+
+describe('CloudBase three portals', () => {
+  it('accepts anonymous text reports including new illegal-content categories without reading private accounts', async () => {
+    memory.context.openid = ''
+    const before = structuredClone(memory.records('users'))
+    for (const reason of [FeedbackReason.GAMBLING, FeedbackReason.DRUGS, FeedbackReason.ILLEGAL_REDIRECT]) {
+      const report = await call<FeedbackReport>(feedback, 'create', { targetType: 'WORK', targetId: 'public-work', reason, description: '发现疑似违规内容，请管理团队核查', userId: 'forged-private-user', status: 'RESOLVED' })
+      expect(report.reason).toBe(reason); expect(report.status).toBe('PENDING')
+      expect(JSON.stringify(report)).not.toContain('forged-private-user')
+    }
+    expect(memory.records('users')).toEqual(before)
+    expect(memory.records('feedbackReports').size).toBe(3)
+    expect((await failure(feedback, 'create', { targetType: 'WORK', reason: FeedbackReason.OTHER, description: '缺少目标应被拒绝' })).code).toBe(ErrorCode.VALIDATION_ERROR)
+    expect((await failure(feedback, 'create', { targetType: 'APP', reason: FeedbackReason.OTHER, description: '长'.repeat(501) })).code).toBe(ErrorCode.VALIDATION_ERROR)
+    expect((await failure(feedback, 'list')).code).toBe(ErrorCode.VALIDATION_ERROR)
+  })
+  it('requires server-verified phone authorization, masks accounts and denies forged admin roles and cross-account binding', async () => {
+    const session = await call<AuthSession>(auth, 'loginPublisher', { phone: '13800000000', phoneBound: true })
+    expect(session.user.phoneBound).toBe(false)
+    expect((await failure(publisher, 'saveProfile', profileForm())).message).toContain('绑定')
+    expect((await failure(auth, 'bindPhone', { code: 'invalid', phone: '13800000000' })).code).toBe(ErrorCode.VALIDATION_ERROR)
+    const bound = await call<SessionUser>(auth, 'bindPhone', { code: 'test-phone' })
+    expect(bound.phoneBound).toBe(true); expect(bound.phoneMasked).toMatch(/^138\*{4}\d{4}$/)
+    expect(JSON.stringify(bound)).not.toContain('openid')
+    expect((await call<SessionUser>(auth, 'switchRole', { role: UserRole.CONSUMER })).role).toBe(UserRole.CONSUMER)
+    expect((await call<SessionUser>(auth, 'switchRole', { role: UserRole.PUBLISHER })).role).toBe(UserRole.PUBLISHER)
+    memory.context.openid = 'consumer-a'
+    expect((await failure(auth, 'login', { role: UserRole.ADMIN })).code).toBe(ErrorCode.PERMISSION_DENIED)
+    await call(auth, 'login', { role: UserRole.CONSUMER })
+    const previous = [...memory.records('users').values()].find((user) => user.id === session.user.id)!
+    memory.phoneApi.mockResolvedValueOnce({ phoneInfo: { purePhoneNumber: previous.phone as string, countryCode: '86', watermark: { appid: 'test-app' } } })
+    expect((await failure(auth, 'bindPhone', { code: 'test-phone' })).code).toBe(ErrorCode.PERMISSION_DENIED)
+    memory.phoneApi.mockResolvedValueOnce({ phoneInfo: { purePhoneNumber: '13800000002', countryCode: '86', watermark: { appid: 'foreign-app' } } })
+    expect((await failure(auth, 'bindPhone', { code: 'test-phone' })).code).toBe(ErrorCode.VALIDATION_ERROR)
+    expect((await failure(publisher, 'saveProfile', profileForm())).code).toBe(ErrorCode.PERMISSION_DENIED)
+  })
+
+  it('reserves a slot atomically against overlapping requests, releases cancellation and scopes private booking and calendar data', async () => {
+    const { user: artistUser, profile } = await artistFixture()
+    const consumer = await consumerFixture()
+    const input = bookingForm(profile.id)
+    const attempts = await Promise.all(Array.from({ length: 8 }, () => bookingMain({ action: 'create', payload: { ...input, consumerId: 'forged', contactPhone: '13800000000', status: BookingStatus.CONFIRMED } }, { requestId: 'race' })))
+    expect(attempts.filter((result) => result.ok)).toHaveLength(1)
+    const success = attempts.find((result) => result.ok)!
+    if (!success.ok) throw new Error('no booking')
+    const booking = success.data as Booking
+    expect(booking.status).toBe(BookingStatus.REQUESTED); expect(booking.consumerId).toBe(consumer.user.id)
+    expect(booking.contactPhone).not.toBe('13800000000'); expect(booking.publisherUserId).toBe(artistUser.id)
+    expect(await call<Booking[]>(bookingMain, 'list', { scope: 'consumer' })).toHaveLength(1)
+    memory.context.openid = 'unknown-guest'
+    const slots = await call<AvailabilityBlock[]>(calendar, 'list', { artistId: profile.id })
+    expect(slots).toHaveLength(1); expect(slots[0]?.note).toBe('已预约')
+    expect(JSON.stringify(slots)).not.toContain(booking.consumerName); expect(JSON.stringify(slots)).not.toContain(booking.contactPhone)
+    await consumerFixture('consumer-b')
+    expect(await call(bookingMain, 'list', { scope: 'consumer' })).toEqual([])
+    expect((await failure(bookingMain, 'update', { id: booking.id, status: BookingStatus.CANCELLED, reason: '越权操作测试' })).code).toBe(ErrorCode.PERMISSION_DENIED)
+    memory.context.openid = 'consumer-a'
+    await call(bookingMain, 'update', { id: booking.id, status: BookingStatus.CANCELLED, reason: '时间调整' })
+    await call(bookingMain, 'create', input)
+    memory.context.openid = 'new-publisher'
+    expect(await call<Booking[]>(bookingMain, 'list', { scope: 'artist' })).toHaveLength(2)
+    expect((await failure(calendar, 'create', { startAt: input.startAt, endAt: input.endAt, note: '私人事项' })).code).toBe(ErrorCode.VALIDATION_ERROR)
+  })
+
+  it('enforces unavailable blocks, booking service duration/capacity, state transitions and owner-only customer consent', async () => {
+    const { profile } = await artistFixture()
+    const blocked = bookingForm(profile.id, 12)
+    const block = await call<AvailabilityBlock>(calendar, 'create', { startAt: blocked.startAt, endAt: blocked.endAt, note: '私人工作安排' })
+    expect((await call<AvailabilityBlock[]>(calendar, 'list'))[0]?.note).toBe('私人工作安排')
+    const publicBlocks = await call<AvailabilityBlock[]>(calendar, 'list', { artistId: profile.id })
+    expect(publicBlocks[0]?.note).toBe('暂不接约'); expect(publicBlocks[0]?.publisherUserId).toBe('')
+    const input = bookingForm(profile.id)
+    await consumerFixture()
+    expect((await failure(bookingMain, 'create', blocked)).code).toBe(ErrorCode.VALIDATION_ERROR)
+    expect((await failure(bookingMain, 'create', { ...input, people: 4 })).code).toBe(ErrorCode.VALIDATION_ERROR)
+    expect((await failure(bookingMain, 'create', { ...input, endAt: new Date(Date.parse(input.startAt) + 15 * 60_000).toISOString() })).code).toBe(ErrorCode.VALIDATION_ERROR)
+    const booking = await call<Booking>(bookingMain, 'create', { ...input, archiveConsent: false })
+    expect((await failure(bookingMain, 'update', { id: booking.id, status: BookingStatus.CONFIRMED })).code).toBe(ErrorCode.VALIDATION_ERROR)
+    memory.context.openid = 'new-publisher'
+    const confirmed = await call<Booking>(bookingMain, 'update', { id: booking.id, status: BookingStatus.CONFIRMED })
+    expect(confirmed.status).toBe(BookingStatus.CONFIRMED)
+    expect((await failure(bookingMain, 'update', { id: booking.id, status: BookingStatus.COMPLETED })).code).toBe(ErrorCode.VALIDATION_ERROR)
+    const form = { sourceBookingId: booking.id, name: booking.consumerName, phone: booking.contactPhone, wechatId: '', preferences: '自然妆', preparationNotes: '提前备齐工具', consentConfirmed: true }
+    expect((await failure(customer, 'save', form)).code).toBe(ErrorCode.PERMISSION_DENIED)
+    const record = await call<ClientRecord>(customer, 'save', { ...form, sourceBookingId: undefined })
+    expect(await call<ClientRecord[]>(customer, 'list')).toHaveLength(1)
+    await call(calendar, 'delete', { id: block.id })
+    await consumerFixture('consumer-b')
+    expect((await failure(customer, 'list')).code).toBe(ErrorCode.PERMISSION_DENIED)
+    await call(auth, 'loginPublisher'); await call(publisher, 'saveProfile', profileForm())
+    expect((await failure(customer, 'save', { ...form, sourceBookingId: undefined, id: record.id })).code).toBe(ErrorCode.PERMISSION_DENIED)
+  })
+
+  it('expires unconfirmed requests at their deadline, frees the lock and notifies both participants once', async () => {
+    const { profile } = await artistFixture()
+    await consumerFixture()
+    const input = bookingForm(profile.id)
+    const item = await call<Booking>(bookingMain, 'create', input)
+    expect(Date.parse(item.expiresAt!) - Date.parse(item.createdAt)).toBe(24 * 3600_000)
+    memory.records('bookings').get(item.id)!.expiresAt = new Date(Date.now() - 1000).toISOString()
+    const next = await call<Booking>(bookingMain, 'create', input)
+    expect(next.id).not.toBe(item.id)
+    expect(memory.records('bookings').get(item.id)).toMatchObject({ status: BookingStatus.DECLINED, statusReason: '超时未确认，预约申请已自动关闭' })
+    const firstNotices = [...memory.records('notifications').values()].filter((value) => value.bookingId === item.id)
+    expect(firstNotices).toHaveLength(4)
+    await call(calendar, 'list', { artistId: profile.id })
+    expect([...memory.records('notifications').values()].filter((value) => value.bookingId === item.id)).toHaveLength(4)
+    memory.context.openid = 'new-publisher'
+    expect((await failure(bookingMain, 'update', { id: item.id, status: BookingStatus.CONFIRMED })).code).toBe(ErrorCode.VALIDATION_ERROR)
+  })
+
+  it('rechecks identity inside mutations if an account is disabled after request authentication', async () => {
+    const { user, profile } = await artistFixture()
+    await consumerFixture()
+    memory.faults.beforeTransaction = () => { memory.records('users').get(user.id)!.status = AccountStatus.DISABLED }
+    expect((await failure(bookingMain, 'create', bookingForm(profile.id))).code).toBe(ErrorCode.CONTENT_NOT_PUBLIC)
+    expect(memory.records('bookings').size).toBe(0); expect(memory.records('scheduleDays').size).toBe(0)
+    memory.records('users').get(user.id)!.status = AccountStatus.ACTIVE
+    memory.context.openid = 'new-publisher'
+    const input = bookingForm(profile.id)
+    memory.faults.beforeTransaction = () => { memory.records('users').get(user.id)!.status = AccountStatus.DISABLED }
+    expect((await failure(calendar, 'create', { startAt: input.startAt, endAt: input.endAt, note: '工作安排' })).code).toBe(ErrorCode.PERMISSION_DENIED)
+    expect(memory.records('availabilityBlocks').size).toBe(0)
+    memory.records('users').get(user.id)!.status = AccountStatus.ACTIVE
+    memory.faults.beforeTransaction = () => { memory.records('users').get(user.id)!.status = AccountStatus.DISABLED }
+    expect((await failure(publisher, 'saveProfile', profileForm())).code).toBe(ErrorCode.PERMISSION_DENIED)
+    expect(memory.records('artistProfiles').get(profile.id)?.status).toBe(ReviewStatus.APPROVED)
+  })
+
+  it('persists notices for only the recipient and sends one configured consented reminder without accepting forged trigger fields', async () => {
+    const { profile } = await artistFixture()
+    await consumerFixture()
+    const input = bookingForm(profile.id)
+    const item = await call<Booking>(bookingMain, 'create', input)
+    const consumerNotices = await call<PlatformNotification[]>(notification, 'list')
+    expect(consumerNotices).toHaveLength(1)
+    memory.context.openid = 'new-publisher'
+    expect((await failure(notification, 'read', { id: consumerNotices[0]!.id })).code).toBe(ErrorCode.PERMISSION_DENIED)
+    await call(bookingMain, 'update', { id: item.id, status: BookingStatus.CONFIRMED })
+    expect(await call(notification, 'settings')).toEqual({ enabled: false, templateId: '' })
+    vi.stubEnv('WECHAT_SUBSCRIBE_TEMPLATE_ID', 'template-test')
+    vi.stubEnv('WECHAT_SUBSCRIBE_TEMPLATE_FIELDS', '{"thing1":"title","time2":"time","thing3":"location"}')
+    await call(notification, 'subscribe', { bookingId: item.id, accepted: true })
+    await call(notification, 'subscribe', { bookingId: item.id, accepted: false })
+    expect(memory.records('reminderGrants').size).toBe(0)
+    await call(notification, 'subscribe', { bookingId: item.id, accepted: true })
+    const at = new Date(Date.parse(input.startAt) - 2 * 3600_000)
+    expect(await runReminders(at)).toEqual({ reminders: 2, sent: 1, failed: 0 })
+    expect(await runReminders(at)).toEqual({ reminders: 0, sent: 0, failed: 0 })
+    expect(memory.messageApi).toHaveBeenCalledTimes(1)
+    expect([...memory.records('reminderGrants').values()][0]?.remaining).toBe(0)
+    await call(notification, 'subscribe', { bookingId: item.id, accepted: false })
+    await call(notification, 'subscribe', { bookingId: item.id, accepted: true })
+    expect(await runReminders(at)).toEqual({ reminders: 0, sent: 0, failed: 0 })
+    expect(memory.messageApi).toHaveBeenCalledTimes(1)
+    memory.context.openid = 'consumer-a'
+    expect((await failure(reminder, 'run', { Source: 'wx_trigger', Type: 'Timer' })).code).toBe(ErrorCode.PERMISSION_DENIED)
+    expect(await call<PlatformNotification[]>(notification, 'list')).toHaveLength(3)
+    memory.context.openid = ''; memory.context.source = 'wx_trigger'
+    expect(await call(reminder, 'run')).toEqual({ reminders: 0, sent: 0, failed: 0 })
+  })
+
+  it('keeps failed push attempts observable without duplicate retries or consuming the grant', async () => {
+    const { profile } = await artistFixture()
+    await consumerFixture(); const item = await call<Booking>(bookingMain, 'create', bookingForm(profile.id))
+    memory.context.openid = 'new-publisher'; await call(bookingMain, 'update', { id: item.id, status: BookingStatus.CONFIRMED })
+    vi.stubEnv('WECHAT_SUBSCRIBE_TEMPLATE_ID', 'template-test'); vi.stubEnv('WECHAT_SUBSCRIBE_TEMPLATE_FIELDS', '{"thing1":"title","time2":"time"}')
+    await call(notification, 'subscribe', { bookingId: item.id, accepted: true })
+    memory.messageApi.mockRejectedValueOnce(new Error('provider unsure'))
+    const at = new Date(Date.parse(item.startAt) - 3600_000)
+    expect((await runReminders(at)).failed).toBe(1)
+    expect([...memory.records('reminderGrants').values()][0]?.remaining).toBe(1)
+    expect([...memory.records('reminderDeliveries').values()][0]?.failureCode).toBe('DELIVERY_UNCONFIRMED')
+    await call(notification, 'subscribe', { bookingId: item.id, accepted: false })
+    await call(notification, 'subscribe', { bookingId: item.id, accepted: true })
+    await runReminders(at); expect(memory.messageApi).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not let expired or inactive reminder grants block an eligible future booking', async () => {
+    const { profile } = await artistFixture()
+    await consumerFixture(); const item = await call<Booking>(bookingMain, 'create', bookingForm(profile.id))
+    memory.context.openid = 'new-publisher'; await call(bookingMain, 'update', { id: item.id, status: BookingStatus.CONFIRMED })
+    vi.stubEnv('WECHAT_SUBSCRIBE_TEMPLATE_ID', 'template-test'); vi.stubEnv('WECHAT_SUBSCRIBE_TEMPLATE_FIELDS', '{"thing1":"title","time2":"time"}')
+    await call(notification, 'subscribe', { bookingId: item.id, accepted: true })
+    const at = new Date(Date.parse(item.startAt) - 3600_000)
+    for (let index = 0; index < 205; index++) {
+      const id = `expired-booking-${index}`
+      memory.records('bookings').set(id, { ...item, id, _id: id, status: BookingStatus.CONFIRMED, startAt: new Date(at.getTime() - 86400_000).toISOString(), endAt: new Date(at.getTime() - 23 * 3600_000).toISOString() })
+      memory.records('reminderGrants').set(`expired-grant-${index}`, { id: `expired-grant-${index}`, bookingId: id, userId: item.publisherUserId, templateId: 'template-test', remaining: 1, acceptedAt: new Date(at.getTime() - 2 * 86400_000).toISOString() })
+    }
+    expect(await runReminders(at)).toEqual({ reminders: 2, sent: 1, failed: 0 })
+    expect(memory.messageApi).toHaveBeenCalledTimes(1)
+  })
+
+  it('supports audited governance and clearly identified published campaigns while protecting administrator accounts', async () => {
+    const { user, profile } = await artistFixture()
+    memory.context.openid = 'test-admin'
+    const accounts = await call<ManagedAccount[]>(operations, 'accounts')
+    expect(accounts.some((account) => account.id === user.id)).toBe(true)
+    expect(JSON.stringify(accounts)).not.toContain('new-publisher')
+    const input = { title: '校园毕业妆造活动', areaId: 'sysu-zhuhai', scene: '写真拍摄', date: bookingCalendarDate(new Date(Date.now() + 2 * 86400_000).toISOString()), people: 20, budgetPerPerson: 300, description: '由管理团队协调毕业照妆造服务，具体时间由双方确认。', sponsorName: '校园工作室', isSponsored: true, status: CampaignStatus.DRAFT, assignedArtistIds: [profile.id] }
+    const draft = await call<Campaign>(operations, 'saveCampaign', input)
+    expect(await call(publicCatalog, 'getCampaigns')).toEqual([])
+    const published = await call<Campaign>(operations, 'saveCampaign', { ...input, id: draft.id, status: CampaignStatus.PUBLISHED })
+    expect((await call<Campaign[]>(publicCatalog, 'getCampaigns'))[0]?.isSponsored).toBe(true)
+    expect((await call<Campaign[]>(publicCatalog, 'getCampaigns'))[0]?.createdBy).toBe('')
+    expect(published.assignedArtistIds).toEqual([profile.id])
+    expect((await failure(operations, 'saveCampaign', { ...input, status: CampaignStatus.PUBLISHED, description: '下载别的APP进行预约 https://example.com' })).code).toBe(ErrorCode.VALIDATION_ERROR)
+    expect((await failure(operations, 'saveCampaign', { ...input, areaId: 'not-open' })).code).toBe(ErrorCode.VALIDATION_ERROR)
+    expect((await failure(operations, 'saveCampaign', { ...input, scene: 'not-open' })).code).toBe(ErrorCode.VALIDATION_ERROR)
+    expect((await failure(operations, 'updateAccount', { id: 'admin-user', status: AccountStatus.DISABLED, reason: '锁号测试' })).code).toBe(ErrorCode.PERMISSION_DENIED)
+    const disabled = await call<ManagedAccount>(operations, 'updateAccount', { id: user.id, status: AccountStatus.DISABLED, reason: '核查诈骗账号' })
+    expect(disabled).toMatchObject({ id: user.id, status: AccountStatus.DISABLED, workCount: 0, wechatBound: true, phoneBound: true })
+    expect(disabled.phoneMasked).toMatch(/^138\*{4}\d{4}$/); expect(Array.isArray(disabled.riskLabels)).toBe(true)
+    expect((await call<Campaign[]>(publicCatalog, 'getCampaigns'))[0]?.assignedArtistIds).toEqual([])
+    memory.context.openid = 'new-publisher'; expect((await failure(auth, 'loginPublisher')).code).toBe(ErrorCode.PERMISSION_DENIED)
+    memory.context.openid = 'test-admin'; await call(operations, 'updateAccount', { id: user.id, status: AccountStatus.ACTIVE, reason: '核查后恢复' })
+    expect(memory.records('artistProfiles').get(profile.id)?.status).toBe(ReviewStatus.DRAFT)
+    expect(memory.records('moderationActions').size).toBeGreaterThan(0)
+  })
+
+  it('upserts a single consented customer record per confirmed booking and rejects premature archiving', async () => {
+    const { profile } = await artistFixture()
+    await consumerFixture()
+    const item = await call<Booking>(bookingMain, 'create', bookingForm(profile.id))
+    memory.context.openid = 'new-publisher'
+    const input = { sourceBookingId: item.id, name: item.consumerName, phone: item.contactPhone, wechatId: '', preferences: '自然妆', preparationNotes: '提前备齐工具', consentConfirmed: true }
+    expect((await failure(customer, 'save', input)).code).toBe(ErrorCode.PERMISSION_DENIED)
+    await call(bookingMain, 'update', { id: item.id, status: BookingStatus.CONFIRMED })
+    const records = await Promise.all(Array.from({ length: 6 }, () => call<ClientRecord>(customer, 'save', input)))
+    expect(new Set(records.map((record) => record.id)).size).toBe(1)
+    expect(memory.records('clientRecords').size).toBe(1)
+    expect((await call<ClientRecord[]>(customer, 'list'))[0]?.sourceBookingId).toBe(item.id)
+  })
+
+  it('preserves existing confirmed appointments when accounts are disabled and allows the active consumer to cancel explicitly', async () => {
+    const { user, profile } = await artistFixture()
+    await consumerFixture(); const item = await call<Booking>(bookingMain, 'create', bookingForm(profile.id))
+    memory.context.openid = 'new-publisher'; await call(bookingMain, 'update', { id: item.id, status: BookingStatus.CONFIRMED })
+    const notices = memory.records('notifications').size
+    memory.context.openid = 'test-admin'
+    await call<ManagedAccount>(operations, 'updateAccount', { id: user.id, status: AccountStatus.DISABLED, reason: '核查账号异常' })
+    expect(memory.records('bookings').get(item.id)?.status).toBe(BookingStatus.CONFIRMED)
+    expect([...memory.records('scheduleDays').values()][0]?.entries).toHaveLength(1)
+    expect(memory.records('notifications').size).toBe(notices)
+    memory.context.openid = 'consumer-a'
+    await call(bookingMain, 'update', { id: item.id, status: BookingStatus.CANCELLED, reason: '与平台沟通后取消' })
+    expect([...memory.records('scheduleDays').values()][0]?.entries).toHaveLength(0)
+    memory.context.openid = 'test-admin'
+    await call(operations, 'updateAccount', { id: user.id, status: AccountStatus.ACTIVE, reason: '核查后恢复' })
+    memory.records('artistProfiles').get(profile.id)!.status = ReviewStatus.APPROVED
+    memory.context.openid = 'consumer-a'
+    const next = await call<Booking>(bookingMain, 'create', bookingForm(profile.id))
+    memory.context.openid = 'new-publisher'; await call(bookingMain, 'update', { id: next.id, status: BookingStatus.CONFIRMED })
+    memory.context.openid = 'test-admin'; await call(admin, 'moderate', { target: 'publishers', id: profile.id, reason: '旧入口账号停用' })
+    expect(memory.records('bookings').get(next.id)?.status).toBe(BookingStatus.CONFIRMED)
+    expect([...memory.records('scheduleDays').values()][0]?.entries).toHaveLength(1)
+  })
+})
+
+
+describe('Cloud gender policy enforcement beyond the UI', () => {
+  it.each([
+    ['female', 'female', 'same_gender', true], ['male', 'male', 'same_gender', true],
+    ['female', 'male', 'same_gender', false], ['male', 'female', 'same_gender', false],
+    ['female', 'male', 'all', true], ['male', 'female', 'all', true],
+    [undefined, 'female', 'all', false], ['female', undefined, 'all', false], ['female', 'female', undefined, false],
+  ])('checks canonical self-reports %s/%s and policy %s before creating a request', async (consumerGender, artistGender, scope, allowed) => {
+    const artist = await artistFixture()
+    const consumer = await consumerFixture()
+    const owner = memory.records('users').get(artist.user.id)!
+    ;(owner.personalProfile as Record<string, unknown>).gender = artistGender
+    ;(memory.records('users').get(consumer.user.id)!.personalProfile as Record<string, unknown>).gender = consumerGender
+    memory.records('artistProfiles').get(artist.profile.id)!.serviceGenderScope = scope
+    // A stale or forged public profile value never replaces the account self-report.
+    memory.records('artistProfiles').get(artist.profile.id)!.gender = 'female'
+    const result = await bookingMain({ action: 'create', payload: bookingForm(artist.profile.id) }, { requestId: 'gender-create' })
+    expect(result.ok).toBe(allowed)
+    expect(memory.records('bookings').size).toBe(allowed ? 1 : 0)
+  })
+  it.each(['consumer-missing', 'artist-missing', 'scope-missing', 'opposite-same-only', 'legacy-region'])('rechecks %s when accepting an already requested booking', async change => {
+    const artist = await artistFixture()
+    const consumer = await consumerFixture()
+    const sent = await call<Booking>(bookingMain, 'create', bookingForm(artist.profile.id))
+    if (change === 'consumer-missing') delete (memory.records('users').get(consumer.user.id)!.personalProfile as Record<string, unknown>).gender
+    if (change === 'artist-missing') delete (memory.records('users').get(artist.user.id)!.personalProfile as Record<string, unknown>).gender
+    if (change === 'scope-missing') delete memory.records('artistProfiles').get(artist.profile.id)!.serviceGenderScope
+    if (change === 'opposite-same-only') { (memory.records('users').get(artist.user.id)!.personalProfile as Record<string, unknown>).gender = 'male'; memory.records('artistProfiles').get(artist.profile.id)!.serviceGenderScope = 'same_gender' }
+    if (change === 'legacy-region') memory.records('artistProfiles').get(artist.profile.id)!.areaIds = ['gdu-town']
+    memory.context.openid = 'new-publisher'
+    expect((await failure(bookingMain, 'update', { id: sent.id, status: 'CONFIRMED' })).code).toBe(ErrorCode.VALIDATION_ERROR)
+    expect(memory.records('bookings').get(sent.id)!.status).toBe(BookingStatus.REQUESTED)
+    memory.context.openid = 'consumer-a'
+    expect((await call<Booking>(bookingMain, 'update', { id: sent.id, status: 'CANCELLED', reason: '计划调整' })).status).toBe(BookingStatus.CANCELLED)
+  })
+  it('publishes the latest account self-report and blocks former-region saves through a direct API call', async () => {
+    const artist = await artistFixture()
+    memory.records('users').get(artist.user.id)!.personalProfile = { nickname: '本人资料', gender: 'male', bio: '', avatar: '', updatedAt: new Date().toISOString() }
+    expect((await call<PublicCatalog>(publicCatalog, 'getCatalog')).artists.find(profile => profile.id === artist.profile.id)?.gender).toBe('male')
+    memory.context.openid = 'new-publisher'
+    expect((await failure(publisher, 'saveProfile', { ...profileForm(), areaIds: ['gdu-town'] })).code).toBe(ErrorCode.VALIDATION_ERROR)
+    delete (memory.records('users').get(artist.user.id)!.personalProfile as Record<string, unknown>).gender
+    expect((await call<PublicCatalog>(publicCatalog, 'getCatalog')).artists.find(profile => profile.id === artist.profile.id)?.gender).toBeUndefined()
+  })
+})
+
+
+describe('CloudBase approved campus boundaries', () => {
+  it('accepts SCNU publishing, exposes its catalog and campaign, and allows a new booking and confirmation', async () => {
+    await loginPublisher()
+    const profile = await call<ArtistProfile>(publisher, 'saveProfile', { ...profileForm(), areaIds: ['scnu-gz-university-town'] })
+    await call(publisher, 'submitProfile')
+    memory.records('artistProfiles').get(profile.id)!.status = ReviewStatus.APPROVED
+    const work = await call<Work>(publisher, 'saveWork', { ...workForm(), areaId: 'scnu-gz-university-town' })
+    await call(publisher, 'submitWork', { id: work.id })
+    memory.records('works').get(work.id)!.status = ReviewStatus.APPROVED
+    const catalog = await call<PublicCatalog>(publicCatalog, 'getCatalog')
+    expect(catalog.artists.map(item => item.id)).toEqual([profile.id])
+    expect(catalog.works.map(item => item.id)).toEqual([work.id])
+    expect(catalog.config.areas.filter(area => area.enabled).map(area => area.id)).toEqual(['sysu-zhuhai', 'scnu-gz-university-town'])
+    await consumerFixture()
+    const booking = await call<Booking>(bookingMain, 'create', { ...bookingForm(profile.id), location: '华师大学城图书馆' })
+    expect(booking.status).toBe(BookingStatus.REQUESTED)
+    memory.context.openid = 'new-publisher'
+    expect((await call<Booking>(bookingMain, 'update', { id: booking.id, status: BookingStatus.CONFIRMED })).status).toBe(BookingStatus.CONFIRMED)
+    memory.context.openid = 'test-admin'
+    const campaign = await call<Campaign>(operations, 'saveCampaign', { title: '华师大学城写真活动', areaId: 'scnu-gz-university-town', scene: '写真拍摄', date: bookingCalendarDate(booking.startAt), people: 10, description: '活动安排由管理团队与参与者提前沟通确认。', sponsorName: '', isSponsored: false, status: CampaignStatus.PUBLISHED, assignedArtistIds: [profile.id] })
+    expect((await call<Campaign[]>(publicCatalog, 'getCampaigns')).map(item => item.id)).toEqual([campaign.id])
+  })
+  it.each(['sysu-guangzhou-south', 'sysu-guangzhou-north', 'sysu-shenzhen', 'gdu-town', 'panyu', 'haizhu', 'tianhe'])('rejects %s even if stale storage marks it enabled', async areaId => {
+    const config = memory.records('appConfig').get('main')!
+    config.areas = [...config.areas as object[], { id: areaId, name: '旧地区', shortName: '旧区', city: '广州', enabled: true }]
+    const { profile } = await artistFixture()
+    expect((await failure(publisher, 'saveProfile', { ...profileForm(), areaIds: [areaId] })).code).toBe(ErrorCode.VALIDATION_ERROR)
+    memory.records('artistProfiles').get(profile.id)!.areaIds = [areaId]
+    memory.records('works').set('closed-work', { ...workForm(), id: 'closed-work', _id: 'closed-work', artistId: profile.id, areaId, status: ReviewStatus.APPROVED, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() })
+    const catalog = await call<PublicCatalog>(publicCatalog, 'getCatalog')
+    expect(catalog.artists).toEqual([]); expect(catalog.works).toEqual([])
+    await consumerFixture()
+    expect((await failure(bookingMain, 'create', bookingForm(profile.id))).code).toBe(ErrorCode.VALIDATION_ERROR)
+    expect(memory.records('bookings').size).toBe(0)
+    memory.context.openid = 'test-admin'
+    const campaign = { id: 'closed-campaign', title: '待开放校区活动', areaId, scene: '写真拍摄', date: bookingCalendarDate(bookingForm(profile.id).startAt), people: 10, description: '测试待开放校区不得发布公开活动。', sponsorName: '', isSponsored: false, status: CampaignStatus.PUBLISHED, assignedArtistIds: [] }
+    expect((await failure(operations, 'saveCampaign', campaign)).code).toBe(ErrorCode.VALIDATION_ERROR)
+    memory.records('campaigns').set(campaign.id, campaign)
+    expect(await call<Campaign[]>(publicCatalog, 'getCampaigns')).toEqual([])
+  })
+})

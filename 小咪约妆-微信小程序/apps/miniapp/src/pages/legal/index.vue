@@ -1,0 +1,70 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue'
+import { onLoad } from '@dcloudio/uni-app'
+import MakeupToolHeader from '@/components/MakeupToolHeader.vue'
+import PageIntro from '@/components/PageIntro.vue'
+import XiamiIcon from '@/components/XiamiIcon.vue'
+
+function openCampus() { uni.navigateTo({ url: '/pages/campus/index' }) }
+const type = ref('about')
+const openSections = ref<string[]>([])
+function toggleSection(title: string) { openSections.value = openSections.value.includes(title) ? openSections.value.filter((item) => item !== title) : [...openSections.value, title] }
+function sectionIcon(title: string) {
+  const icons: Record<string, string> = { '游客数据': 'image', '需求整理': 'sparkle', 'AI 调用额度': 'clock', '举报与反馈': 'help', '账户与绑定': 'user', '个人资料': 'edit', '预约记录': 'calendar', '私有客户档案': 'users', '预约提醒': 'bell', '联系方式': 'phone', '内容与账户治理': 'shield', '运营主体': 'briefcase', '产品定位': 'brush', '需求匹配': 'sparkle', '预约闭环': 'calendar', '服务边界': 'shield', '试点范围': 'location', '演示数据': 'image' }
+  return icons[title] || 'shield'
+}
+onLoad((query) => { type.value = String(query?.type || 'about') })
+const content = computed<{ title: string; sections: [string, string][] }>(() => type.value === 'privacy' ? {
+  title: '隐私说明', sections: [
+    ['游客数据', '未注册时可浏览首页、发现和公开页面；搜索筛选、需求匹配、收藏、联络、预约、反馈等功能需先选择消费者或化妆师客户端并完成身份及手机号验证。不申请位置权限。已有收藏、匹配偏好和匹配反馈继续保存在当前设备，可在登录后的需求匹配页面清除反馈。'],
+    ['需求整理', '默认使用本地规则整理需求。只有你主动选择 DeepSeek 整理时，才会将需求文字及地区、风格和场景选项发送到服务端并由 DeepSeek 处理，不发送你的收藏、匹配反馈或微信身份。请勿输入手机号、身份证、精确住址、银行卡等隐私信息，并核对返回的需求卡。'],
+    ['自拍妆造建议', '仅在你主动同意并开启自拍后使用相机。微信端用 VisionKit、网页端用本地 MediaPipe 分析可见轮廓和五官比例；不做身份识别，不判断种族、年龄、性别、情绪或健康，不进行外貌评分。自拍和关键点只在本机临时处理，不上传、不加入个人资料或客户档案；清除、重新开始或离开页面时释放。肤感由你自述，自拍不能确定肤质或真实肤色冷暖。可以调整特征或完全自主填写，页面会明确来源。'],
+    ['妆造 AI 授权', '自拍妆造页默认使用本地规则。你主动勾选 AI 后，才会将粗粒度特征选项、偏好文字、场景及自述肤感交给服务端和 DeepSeek；不发送自拍、原始关键点、微信身份或预约资料。不保存本次自拍建议为历史档案。请勿输入隐私信息；建议供妆造沟通参考，不自动预约，也不保证效果，AI 失败会明确改为本地规则。'],
+    ['AI 调用额度', '云模式启用 AI 时，为限制调用费用，会保存当日调用次数及微信云环境标识的哈希值，不保存原始标识、需求正文或联系方式，也不把额度记录发送给 DeepSeek。额度按 UTC 日期计算，达到限额后仍可使用本地规则。'],
+    ['举报与反馈', '举报说明及反馈对象在 cloud 或 api 模式提交给运营方，用于查看和处理问题；demo 模式只在本机保存演示反馈。请不要在自由文字中填写敏感信息。匹配偏好反馈不会自动用于模型训练，也不代表全站统计。'],
+    ['账户与绑定', '登录时先选择消费者或化妆师客户端，可通过微信一键登录或号码绑定登录关联本人微信账户，再授权微信核验手机号归属。单独输入手机号不能完成验证或取得管理权限；管理身份由服务端根据已验证手机号与私有管理员名单确认，没有公开注册管理端入口。平台保存账户标识、绑定状态和必要联络信息，用于服务联络及账户治理。一个真实手机号仅绑定一个微信账户。公开主页审核不要求身份证照片或人脸信息。本机演示身份与示例手机号不代表真实微信认证。'],
+    ['个人资料', '个人资料需要本人选择男或女，性别用于同性优先匹配及预约范围校验，不从自拍、姓名或头像推断，不发送给 DeepSeek。消费者性别不作为公开主页信息展示，仅在本人资料、必要的预约双方和运营处理范围内使用；化妆师性别及服务范围随经审核的服务资料展示。旧账户保留浏览和历史记录，新预约或接约前须补齐。你可在“我的”中主动设置昵称、头像和个人简介，也可选择内置头像。演示模式保存在当前设备，真实模式保存在你的账户中，昵称、头像和简介当前只供本人查看与编辑，不自动公开为社区主页，不发送给 DeepSeek。个人资料与化妆师经审核的服务主页分开；请只上传自己有权使用的图片。'],
+    ['预约记录', '预约包含双方账户标识、服务项目、消费者称呼及联系电话、时间、人数、约定地点、准备备注和处理状态。预约详情仅授权双方及必要的运营处理流程可访问，不在公开作品中展示。请勿在备注填写证件、银行卡、病史等敏感资料。'],
+    ['私有客户档案', '化妆师须获得客户授权后建立档案，内容限于客户认可的称呼、联络方式、风格偏好和妆前准备。预约建档授权默认关闭，由消费者自愿选择；档案与原有公开作品分开保存，仅对应化妆师管理。客户可通过公开联络方式要求化妆师更新或删除档案，化妆师工作台提供删除操作。'],
+    ['预约提醒', '站内通知随预约处理生成，临近提示在查看工作台和日历时显示。微信订阅消息仅在你对具体预约主动授权且运营方配置有效模板后发送，微信送达受授权与平台规则影响；演示模式不发送微信消息。'],
+    ['联系方式', '微信号和电话仅在发布者主动勾选、确认本人授权且资料审核通过后公开；发布者可关闭展示。'],
+    ['内容与账户治理', '管理团队查看举报、待审资料和公开内容，记录人工处理原因。文字关键词仅作风险线索，可能误报或漏报。经授权的公开微信联络属于产品流程，任意外站引流另行人工核查；停用和移除内容保留必要审核记录。'],
+    ['运营主体', '运营主体名称、地址与客服电话待运营方确认。隐私请求联系邮箱：321433209@qq.com。'],
+  ],
+} : {
+  title: '关于小咪约妆', sections: [
+    ['产品定位', '校园内妆造预约服务一站式平台，当前开放中山大学（珠海校区）与华南师范大学（广州大学城校区）。连接消费者、化妆师与管理团队：消费者浏览作品、通过公开微信联络后回来预约；化妆师展示作品、管理档期与授权客户档案；管理团队审核内容、治理账户并协调活动资源。'],
+    ['需求匹配', '规则或可选 DeepSeek 整理需求后，依据公开作品和服务条件给出候选及待确认事项。修改需求会实时调整候选；当前设备反馈用于本地偏好调整。参考价格与服务内容仍需双方确认，AI 不决定预约结果，也不会自动训练模型。'],
+    ['自拍找妆造', '主动自拍后在本机提取可见面部比例，再结合关键词、一段偏好和自述肤感生成风格建议。你可核对并调整特征，选择本地规则或主动授权 AI。建议衔接公开作品与化妆师浏览，保留微信沟通后回来预约的流程。'],
+    ['预约闭环', '预约申请与已确认安排会占用对应时段，申请需由化妆师接受。双方可按规则取消，完成服务后由化妆师标记完成。参考报价是服务资料快照，最终费用以双方协商为准。'],
+    ['服务边界', '小程序提供预约时间管理，不提供站内私聊、在线收款、支付退款或交易担保。具体服务、费用和取消约定由双方在微信协商。活动资源分配属于邀请与计划，不自动接受预约或锁定档期；广告明确标注赞助方。'],
+    ['试点范围', '当前开放中山大学（珠海校区）和华南师范大学（广州大学城校区）；中山大学（广州校区南校园）、中山大学（广州校区北校园）、中山大学（深圳校区）暂未开放。地区按上述顺序展示，暂未开放的地区不可选，后续根据实际服务准备情况调整。校区用于服务与推广范围，不代表已经完成校内身份认证或学校官方合作；不使用精确定位和距离计算。'],
+    ['性别与接约范围', '个人资料男 / 女由本人填写；同性化妆师优先推荐，跨性别预约只允许明确选择服务所有消费者的化妆师。仅同性服务按双方最新自填资料校验，发起与接受新预约均须资料完整；匹配结果不是身份验证或安全保证。'],
+    ['透明化妆间', '计划联系学校及相关老师，探索在中山大学科技园筹备兼具办公和妆造功能的工作室，并免费向平台用户提供妆造场所。目前尚未确认租约、地址或开放时间，不接受场地预约。透明指服务、用品与规则公开，不代表公开拍摄或直播。'],
+    ['品牌合作', '未来探索线上明确标识的广告、线下品牌展示与自愿小样试用。目前没有已确认的合作品牌或供应，自拍与客户档案不用于推广。'],
+    ['演示数据', '界面中的演示化妆师、演示作品和联系方式均用于功能验收，不代表真实用户、评价或订单。'],
+  ],
+})
+</script>
+<template>
+  <view class="page legal-page">
+    <MakeupToolHeader back :title="content.title" />
+    <PageIntro :kicker="type === 'privacy' ? 'PRIVACY NOTE' : 'ABOUT XIAMI'" :title="content.title" :icon="type === 'privacy' ? 'shield' : 'brush'" />
+    <view class="document">
+      <view v-for="section in content.sections" :key="section[0]" class="document-section">
+        <button class="document-section__toggle" :aria-expanded="openSections.includes(section[0])" @tap="toggleSection(section[0])"><XiamiIcon :name="sectionIcon(section[0])" :size="24" /><text>{{ section[0] }}</text><XiamiIcon :name="openSections.includes(section[0]) ? 'chevron-down' : 'chevron-right'" tone="muted" :size="18" /></button>
+        <text v-if="openSections.includes(section[0])" class="document-section__body">{{ section[1] }}</text>
+      </view>
+      <button class="document-section__toggle" @tap="openCampus"><XiamiIcon name="location" :size="24" /><text>校园约妆与透明化妆间计划</text><XiamiIcon name="chevron-right" :size="18" /></button>
+      <text class="updated">版本 2.1 · 2026-10-11</text>
+    </view>
+  </view>
+</template>
+<style scoped lang="scss">
+.document { border-top: 1px solid var(--makeup-border); }
+.document-section { border-bottom: 1px solid var(--makeup-border); }
+.document-section__toggle { width: 100%; min-height: 76px !important; margin: 0; padding: 24rpx 0; display: flex; align-items: center; gap: 24rpx; background: transparent; color: var(--makeup-text); text-align: left; line-height: 1.5; }
+.document-section__toggle > text { flex: 1; min-width: 0; font-size: 16px; font-weight: 600; }
+.document-section__body { display: block; padding: 0 0 28rpx; color: var(--makeup-secondary); font-size: 15px; line-height: 1.85; }
+.updated { display: block; margin-top: 28rpx; color: var(--makeup-secondary); font-size: 12px; }
+</style>

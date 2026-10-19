@@ -1,0 +1,626 @@
+{
+  "version": 1,
+  "usage": "控制台手工应用的文档数据库索引核对模板；不是 pnpm prepare:deploy 或 tcb fn deploy 自动执行的迁移。",
+  "uniqueIndexPrerequisite": "users.openid 和 artistProfiles.userId 唯一索引创建前先备份并核查历史重复/缺失，不删原业务账户解决冲突。phoneBindings/emailBindings/webIdentityBindings/scheduleDays/favoriteLists 等保留系统 _id 索引。 users.email 为非唯一查询索引；邮箱唯一关联由 emailBindings 确定性主键事务保证。",
+  "indexes": [
+    {
+      "collection": "users",
+      "fields": [
+        {
+          "field": "openid",
+          "order": "asc"
+        }
+      ],
+      "unique": true
+    },
+    {
+      "collection": "artistProfiles",
+      "fields": [
+        {
+          "field": "userId",
+          "order": "asc"
+        }
+      ],
+      "unique": true
+    },
+    {
+      "collection": "artistProfiles",
+      "fields": [
+        {
+          "field": "status",
+          "order": "asc"
+        },
+        {
+          "field": "disabled",
+          "order": "asc"
+        },
+        {
+          "field": "updatedAt",
+          "order": "desc"
+        },
+        {
+          "field": "_id",
+          "order": "desc"
+        }
+      ]
+    },
+    {
+      "collection": "artistProfiles",
+      "fields": [
+        {
+          "field": "status",
+          "order": "asc"
+        },
+        {
+          "field": "updatedAt",
+          "order": "asc"
+        },
+        {
+          "field": "_id",
+          "order": "asc"
+        }
+      ]
+    },
+    {
+      "collection": "artistProfiles",
+      "fields": [
+        {
+          "field": "updatedAt",
+          "order": "desc"
+        },
+        {
+          "field": "_id",
+          "order": "desc"
+        }
+      ]
+    },
+    {
+      "collection": "works",
+      "fields": [
+        {
+          "field": "status",
+          "order": "asc"
+        },
+        {
+          "field": "areaId",
+          "order": "asc"
+        },
+        {
+          "field": "createdAt",
+          "order": "desc"
+        }
+      ]
+    },
+    {
+      "collection": "works",
+      "fields": [
+        {
+          "field": "status",
+          "order": "asc"
+        },
+        {
+          "field": "rightsConfirmed",
+          "order": "asc"
+        },
+        {
+          "field": "createdAt",
+          "order": "desc"
+        },
+        {
+          "field": "_id",
+          "order": "desc"
+        }
+      ]
+    },
+    {
+      "collection": "works",
+      "fields": [
+        {
+          "field": "artistId",
+          "order": "asc"
+        },
+        {
+          "field": "updatedAt",
+          "order": "desc"
+        },
+        {
+          "field": "_id",
+          "order": "desc"
+        }
+      ]
+    },
+    {
+      "collection": "works",
+      "fields": [
+        {
+          "field": "status",
+          "order": "asc"
+        },
+        {
+          "field": "updatedAt",
+          "order": "asc"
+        },
+        {
+          "field": "_id",
+          "order": "asc"
+        }
+      ]
+    },
+    {
+      "collection": "feedbackReports",
+      "fields": [
+        {
+          "field": "status",
+          "order": "asc"
+        },
+        {
+          "field": "createdAt",
+          "order": "asc"
+        },
+        {
+          "field": "_id",
+          "order": "asc"
+        }
+      ]
+    },
+    {
+      "collection": "moderationActions",
+      "fields": [
+        {
+          "field": "adminUserId",
+          "order": "asc"
+        },
+        {
+          "field": "createdAt",
+          "order": "desc"
+        }
+      ]
+    },
+    {
+      "collection": "assistantUsage",
+      "fields": [
+        {
+          "field": "day",
+          "order": "asc"
+        }
+      ]
+    },
+    {
+      "collection": "users",
+      "fields": [
+        {
+          "field": "createdAt",
+          "order": "desc"
+        },
+        {
+          "field": "_id",
+          "order": "desc"
+        }
+      ]
+    },
+    {
+      "collection": "bookings",
+      "fields": [
+        {
+          "field": "consumerId",
+          "order": "asc"
+        },
+        {
+          "field": "startAt",
+          "order": "desc"
+        },
+        {
+          "field": "_id",
+          "order": "desc"
+        }
+      ]
+    },
+    {
+      "collection": "bookings",
+      "fields": [
+        {
+          "field": "publisherUserId",
+          "order": "asc"
+        },
+        {
+          "field": "startAt",
+          "order": "desc"
+        },
+        {
+          "field": "_id",
+          "order": "desc"
+        }
+      ]
+    },
+    {
+      "collection": "bookings",
+      "fields": [
+        {
+          "field": "artistId",
+          "order": "asc"
+        },
+        {
+          "field": "startAt",
+          "order": "asc"
+        },
+        {
+          "field": "_id",
+          "order": "asc"
+        }
+      ]
+    },
+    {
+      "collection": "bookings",
+      "fields": [
+        {
+          "field": "status",
+          "order": "asc"
+        },
+        {
+          "field": "startAt",
+          "order": "asc"
+        },
+        {
+          "field": "_id",
+          "order": "asc"
+        }
+      ]
+    },
+    {
+      "collection": "bookings",
+      "fields": [
+        {
+          "field": "consumerId",
+          "order": "asc"
+        },
+        {
+          "field": "status",
+          "order": "asc"
+        },
+        {
+          "field": "startAt",
+          "order": "asc"
+        },
+        {
+          "field": "_id",
+          "order": "asc"
+        }
+      ]
+    },
+    {
+      "collection": "bookings",
+      "fields": [
+        {
+          "field": "publisherUserId",
+          "order": "asc"
+        },
+        {
+          "field": "status",
+          "order": "asc"
+        },
+        {
+          "field": "startAt",
+          "order": "asc"
+        },
+        {
+          "field": "_id",
+          "order": "asc"
+        }
+      ]
+    },
+    {
+      "collection": "bookings",
+      "fields": [
+        {
+          "field": "artistId",
+          "order": "asc"
+        },
+        {
+          "field": "status",
+          "order": "asc"
+        },
+        {
+          "field": "startAt",
+          "order": "asc"
+        },
+        {
+          "field": "_id",
+          "order": "asc"
+        }
+      ]
+    },
+    {
+      "collection": "bookings",
+      "fields": [
+        {
+          "field": "id",
+          "order": "asc"
+        },
+        {
+          "field": "status",
+          "order": "asc"
+        },
+        {
+          "field": "startAt",
+          "order": "asc"
+        },
+        {
+          "field": "_id",
+          "order": "asc"
+        }
+      ]
+    },
+    {
+      "collection": "availabilityBlocks",
+      "fields": [
+        {
+          "field": "artistId",
+          "order": "asc"
+        },
+        {
+          "field": "startAt",
+          "order": "asc"
+        },
+        {
+          "field": "_id",
+          "order": "asc"
+        }
+      ]
+    },
+    {
+      "collection": "clientRecords",
+      "fields": [
+        {
+          "field": "publisherUserId",
+          "order": "asc"
+        },
+        {
+          "field": "updatedAt",
+          "order": "desc"
+        },
+        {
+          "field": "_id",
+          "order": "desc"
+        }
+      ]
+    },
+    {
+      "collection": "notifications",
+      "fields": [
+        {
+          "field": "userId",
+          "order": "asc"
+        },
+        {
+          "field": "createdAt",
+          "order": "desc"
+        },
+        {
+          "field": "_id",
+          "order": "desc"
+        }
+      ]
+    },
+    {
+      "collection": "campaigns",
+      "fields": [
+        {
+          "field": "updatedAt",
+          "order": "desc"
+        },
+        {
+          "field": "_id",
+          "order": "desc"
+        }
+      ]
+    },
+    {
+      "collection": "campaigns",
+      "fields": [
+        {
+          "field": "status",
+          "order": "asc"
+        },
+        {
+          "field": "date",
+          "order": "asc"
+        },
+        {
+          "field": "_id",
+          "order": "asc"
+        }
+      ]
+    },
+    {
+      "collection": "analyticsDaily",
+      "fields": [
+        {
+          "field": "day",
+          "order": "asc"
+        }
+      ]
+    },
+    {
+      "collection": "analyticsVisitors",
+      "fields": [
+        {
+          "field": "day",
+          "order": "asc"
+        }
+      ]
+    },
+    {
+      "collection": "analyticsDedupe",
+      "fields": [
+        {
+          "field": "day",
+          "order": "asc"
+        }
+      ]
+    },
+    {
+      "collection": "analyticsRateLimits",
+      "fields": [
+        {
+          "field": "day",
+          "order": "asc"
+        }
+      ]
+    },
+    {
+      "collection": "analyticsBookingCohorts",
+      "fields": [
+        {
+          "field": "day",
+          "order": "asc"
+        }
+      ]
+    },
+    {
+      "collection": "users",
+      "fields": [
+        {
+          "field": "id",
+          "order": "asc"
+        }
+      ]
+    },
+    {
+      "collection": "users",
+      "fields": [
+        {
+          "field": "phone",
+          "order": "asc"
+        }
+      ]
+    },
+    {
+      "collection": "webIdentityBindings",
+      "fields": [
+        {
+          "field": "userId",
+          "order": "asc"
+        }
+      ]
+    },
+    {
+      "collection": "mediaAssets",
+      "fields": [
+        {
+          "field": "ownerId",
+          "order": "asc"
+        },
+        {
+          "field": "createdAt",
+          "order": "desc"
+        }
+      ]
+    },
+    {
+      "collection": "mediaUsage",
+      "fields": [
+        {
+          "field": "day",
+          "order": "asc"
+        }
+      ]
+    },
+    {
+      "collection": "artistProfiles",
+      "fields": [
+        {
+          "field": "userId",
+          "order": "asc"
+        },
+        {
+          "field": "avatar",
+          "order": "asc"
+        }
+      ]
+    },
+    {
+      "collection": "artistProfiles",
+      "fields": [
+        {
+          "field": "avatar",
+          "order": "asc"
+        },
+        {
+          "field": "status",
+          "order": "asc"
+        }
+      ]
+    },
+    {
+      "collection": "works",
+      "fields": [
+        {
+          "field": "image",
+          "order": "asc"
+        }
+      ]
+    },
+    {
+      "collection": "works",
+      "fields": [
+        {
+          "field": "image",
+          "order": "asc"
+        },
+        {
+          "field": "status",
+          "order": "asc"
+        },
+        {
+          "field": "rightsConfirmed",
+          "order": "asc"
+        }
+      ]
+    },
+    {
+      "collection": "favoriteLists",
+      "fields": [
+        {
+          "field": "userId",
+          "order": "asc"
+        }
+      ]
+    },
+    {
+      "collection": "webPhoneChanges",
+      "fields": [
+        {
+          "field": "expiresAt",
+          "order": "asc"
+        }
+      ]
+    },
+    {
+      "collection": "webPhoneChanges",
+      "fields": [
+        {
+          "field": "completedAt",
+          "order": "asc"
+        }
+      ]
+    },
+    {
+      "collection": "users",
+      "fields": [
+        {
+          "field": "email",
+          "order": "asc"
+        }
+      ],
+      "unique": false
+    }
+  ],
+  "retention": {
+    "analyticsRateLimits": "清理早于北京时间前 2 天的 day 记录。",
+    "analyticsVisitors": "清理早于北京时间前 35 天的 day 记录。",
+    "analyticsDedupe": "browser-* 可清理早于前 35 天的 day 记录；server-* 保留以保证业务事件全局去重。",
+    "analyticsBookingCohorts": "保留脱敏汇总关联以支持跨日确认；只含 HMAC 编号、日期及确认状态。",
+    "analyticsDaily": "仅无个人身份的每日汇总，可长期保留。",
+    "webPhoneChanges": "expiresAt仅交互凭证过期索引，不设置TTL；未完成记录保留安全恢复线索；已完成且completedAt早于30天的记录备份后人工清理。"
+  }
+}

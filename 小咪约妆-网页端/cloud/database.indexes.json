@@ -1,0 +1,30 @@
+{
+  "indexes": [
+    { "collection": "users", "fields": [{ "field": "openid", "order": "asc" }], "unique": true },
+    { "collection": "artistProfiles", "fields": [{ "field": "userId", "order": "asc" }], "unique": true },
+    { "collection": "artistProfiles", "fields": [{ "field": "status", "order": "asc" }, { "field": "disabled", "order": "asc" }, { "field": "updatedAt", "order": "desc" }, { "field": "_id", "order": "desc" }] },
+    { "collection": "artistProfiles", "fields": [{ "field": "status", "order": "asc" }, { "field": "updatedAt", "order": "asc" }, { "field": "_id", "order": "asc" }] },
+    { "collection": "artistProfiles", "fields": [{ "field": "updatedAt", "order": "desc" }, { "field": "_id", "order": "desc" }] },
+    { "collection": "works", "fields": [{ "field": "status", "order": "asc" }, { "field": "areaId", "order": "asc" }, { "field": "createdAt", "order": "desc" }] },
+    { "collection": "works", "fields": [{ "field": "status", "order": "asc" }, { "field": "rightsConfirmed", "order": "asc" }, { "field": "createdAt", "order": "desc" }, { "field": "_id", "order": "desc" }] },
+    { "collection": "works", "fields": [{ "field": "artistId", "order": "asc" }, { "field": "updatedAt", "order": "desc" }, { "field": "_id", "order": "desc" }] },
+    { "collection": "works", "fields": [{ "field": "status", "order": "asc" }, { "field": "updatedAt", "order": "asc" }, { "field": "_id", "order": "asc" }] },
+    { "collection": "feedbackReports", "fields": [{ "field": "status", "order": "asc" }, { "field": "createdAt", "order": "asc" }, { "field": "_id", "order": "asc" }] },
+    { "collection": "moderationActions", "fields": [{ "field": "adminUserId", "order": "asc" }, { "field": "createdAt", "order": "desc" }] },
+    { "collection": "assistantUsage", "fields": [{ "field": "day", "order": "asc" }] },
+    { "collection": "users", "fields": [{ "field": "createdAt", "order": "desc" }, { "field": "_id", "order": "desc" }] },
+    { "collection": "bookings", "fields": [{ "field": "consumerId", "order": "asc" }, { "field": "startAt", "order": "desc" }, { "field": "_id", "order": "desc" }] },
+    { "collection": "bookings", "fields": [{ "field": "publisherUserId", "order": "asc" }, { "field": "startAt", "order": "desc" }, { "field": "_id", "order": "desc" }] },
+    { "collection": "bookings", "fields": [{ "field": "artistId", "order": "asc" }, { "field": "startAt", "order": "asc" }, { "field": "_id", "order": "asc" }] },
+    { "collection": "bookings", "fields": [{ "field": "status", "order": "asc" }, { "field": "startAt", "order": "asc" }, { "field": "_id", "order": "asc" }] },
+    { "collection": "bookings", "fields": [{ "field": "consumerId", "order": "asc" }, { "field": "status", "order": "asc" }, { "field": "startAt", "order": "asc" }, { "field": "_id", "order": "asc" }] },
+    { "collection": "bookings", "fields": [{ "field": "publisherUserId", "order": "asc" }, { "field": "status", "order": "asc" }, { "field": "startAt", "order": "asc" }, { "field": "_id", "order": "asc" }] },
+    { "collection": "bookings", "fields": [{ "field": "artistId", "order": "asc" }, { "field": "status", "order": "asc" }, { "field": "startAt", "order": "asc" }, { "field": "_id", "order": "asc" }] },
+    { "collection": "bookings", "fields": [{ "field": "id", "order": "asc" }, { "field": "status", "order": "asc" }, { "field": "startAt", "order": "asc" }, { "field": "_id", "order": "asc" }] },
+    { "collection": "availabilityBlocks", "fields": [{ "field": "artistId", "order": "asc" }, { "field": "startAt", "order": "asc" }, { "field": "_id", "order": "asc" }] },
+    { "collection": "clientRecords", "fields": [{ "field": "publisherUserId", "order": "asc" }, { "field": "updatedAt", "order": "desc" }, { "field": "_id", "order": "desc" }] },
+    { "collection": "notifications", "fields": [{ "field": "userId", "order": "asc" }, { "field": "createdAt", "order": "desc" }, { "field": "_id", "order": "desc" }] },
+    { "collection": "campaigns", "fields": [{ "field": "updatedAt", "order": "desc" }, { "field": "_id", "order": "desc" }] },
+    { "collection": "campaigns", "fields": [{ "field": "status", "order": "asc" }, { "field": "date", "order": "asc" }, { "field": "_id", "order": "asc" }] }
+  ]
+}

@@ -1,0 +1,223 @@
+{
+  "version": 1,
+  "database": "CloudBase classic document database",
+  "usage": "初始化核对清单；由运维在目标环境创建并逐集合应用规则，不是自动部署指令。系统 _id 索引保留。",
+  "collections": [
+    {
+      "name": "users",
+      "description": "业务账户、身份、资料、私有邮箱与手机号",
+      "rules": {
+        "read": false,
+        "write": false
+      }
+    },
+    {
+      "name": "artistProfiles",
+      "description": "化妆师资料、服务及审核状态",
+      "rules": {
+        "read": false,
+        "write": false
+      }
+    },
+    {
+      "name": "works",
+      "description": "作品与权利确认、审核状态",
+      "rules": {
+        "read": false,
+        "write": false
+      }
+    },
+    {
+      "name": "appConfig",
+      "description": "地区、风格、场景等公开配置",
+      "rules": {
+        "read": false,
+        "write": false
+      }
+    },
+    {
+      "name": "feedbackReports",
+      "description": "反馈与举报",
+      "rules": {
+        "read": false,
+        "write": false
+      }
+    },
+    {
+      "name": "moderationActions",
+      "description": "管理审核与账号治理审计",
+      "rules": {
+        "read": false,
+        "write": false
+      }
+    },
+    {
+      "name": "assistantUsage",
+      "description": "AI每日限额计数",
+      "rules": {
+        "read": false,
+        "write": false
+      }
+    },
+    {
+      "name": "phoneBindings",
+      "description": "已验证手机号唯一业务账号关联",
+      "rules": {
+        "read": false,
+        "write": false
+      }
+    },
+    {
+      "name": "emailBindings",
+      "description": "已验证邮箱唯一业务账号关联；_id为规范化邮箱SHA-256，仅记录userId/uid/updatedAt，不存邮箱正文",
+      "rules": {
+        "read": false,
+        "write": false
+      }
+    },
+    {
+      "name": "bookings",
+      "description": "预约与沟通确认、状态和授权快照",
+      "rules": {
+        "read": false,
+        "write": false
+      }
+    },
+    {
+      "name": "scheduleDays",
+      "description": "化妆师每日事务时段锁",
+      "rules": {
+        "read": false,
+        "write": false
+      }
+    },
+    {
+      "name": "availabilityBlocks",
+      "description": "停约时段与归属化妆师私人备注",
+      "rules": {
+        "read": false,
+        "write": false
+      }
+    },
+    {
+      "name": "clientRecords",
+      "description": "明确授权且归属隔离的客户档案",
+      "rules": {
+        "read": false,
+        "write": false
+      }
+    },
+    {
+      "name": "notifications",
+      "description": "业务账户站内消息",
+      "rules": {
+        "read": false,
+        "write": false
+      }
+    },
+    {
+      "name": "campaigns",
+      "description": "活动、赞助广告及资源调配",
+      "rules": {
+        "read": false,
+        "write": false
+      }
+    },
+    {
+      "name": "reminderGrants",
+      "description": "有效小程序订阅授权兼容记录",
+      "rules": {
+        "read": false,
+        "write": false
+      }
+    },
+    {
+      "name": "reminderDeliveries",
+      "description": "提醒发送幂等与结果",
+      "rules": {
+        "read": false,
+        "write": false
+      }
+    },
+    {
+      "name": "webIdentityBindings",
+      "description": "可信CloudBase UID与原业务账户关联",
+      "rules": {
+        "read": false,
+        "write": false
+      }
+    },
+    {
+      "name": "webPhoneChanges",
+      "description": "手机号改绑10分钟凭证与网络中断恢复线索；含原/新号码仅限服务器",
+      "rules": {
+        "read": false,
+        "write": false
+      }
+    },
+    {
+      "name": "mediaAssets",
+      "description": "服务器上传文件所有权清单",
+      "rules": {
+        "read": false,
+        "write": false
+      }
+    },
+    {
+      "name": "mediaUsage",
+      "description": "图片上传每日限额",
+      "rules": {
+        "read": false,
+        "write": false
+      }
+    },
+    {
+      "name": "favoriteLists",
+      "description": "按业务账号保存的云收藏",
+      "rules": {
+        "read": false,
+        "write": false
+      }
+    },
+    {
+      "name": "analyticsDaily",
+      "description": "北京时间每日无个人信息汇总",
+      "rules": {
+        "read": false,
+        "write": false
+      }
+    },
+    {
+      "name": "analyticsVisitors",
+      "description": "每天HMAC身份与活跃去重",
+      "rules": {
+        "read": false,
+        "write": false
+      }
+    },
+    {
+      "name": "analyticsDedupe",
+      "description": "浏览和真实业务事件幂等",
+      "rules": {
+        "read": false,
+        "write": false
+      }
+    },
+    {
+      "name": "analyticsRateLimits",
+      "description": "统计每分钟及每日限流",
+      "rules": {
+        "read": false,
+        "write": false
+      }
+    },
+    {
+      "name": "analyticsBookingCohorts",
+      "description": "脱敏预约申请日期与是否曾确认",
+      "rules": {
+        "read": false,
+        "write": false
+      }
+    }
+  ]
+}

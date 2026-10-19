@@ -1,0 +1,18 @@
+packages:
+  - apps/miniapp
+  - packages/*
+  - cloud
+  - server
+onlyBuiltDependencies:
+  - '@parcel/watcher'
+  - core-js
+  - esbuild
+  - protobufjs
+  - vue-demi
+allowBuilds:
+  core-js-pure: false
+  '@parcel/watcher': true
+  core-js: true
+  esbuild: true
+  protobufjs: true
+  vue-demi: true

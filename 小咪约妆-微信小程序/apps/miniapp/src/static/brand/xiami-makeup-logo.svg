@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160" role="img" aria-label="小咪约妆化妆镜与化妆刷标志">
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M31 78c-11 0-20-9-20-20s9-20 20-20c4-14 17-24 32-24 13 0 25 7 30 18 4-3 9-5 15-5 13 0 24 11 24 24 10 3 17 12 17 23 0 13-11 24-24 24H39c-15 0-27-12-27-27 0-7 3-14 8-19" stroke="#AA566F" stroke-width="7"/>
+    <circle cx="78" cy="66" r="31" fill="#F3E2E7" stroke="#AA566F" stroke-width="7"/>
+    <path d="M99 89l25 25" stroke="#AA566F" stroke-width="9"/>
+    <path d="M37 127l59-24" stroke="#302A2D" stroke-width="9"/>
+    <path d="M29 130c7-12 14-18 23-20l7 17c-9 5-18 7-30 3z" fill="#F3E2E7" stroke="#302A2D" stroke-width="6"/>
+    <path d="M96 103l13-5" stroke="#AA566F" stroke-width="9"/>
+  </g>
+</svg>

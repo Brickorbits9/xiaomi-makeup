@@ -1,0 +1,4 @@
+import mongoose, { Schema, model, type Model, type Types } from 'mongoose'
+export interface IModerationAction { adminUserId: Types.ObjectId; action: string; targetType: string; targetId: string; reason: string; createdAt: Date }
+const moderationSchema = new Schema<IModerationAction>({ adminUserId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true }, action: { type: String, required: true, index: true }, targetType: { type: String, required: true }, targetId: { type: String, required: true }, reason: { type: String, required: true, maxlength: 500 }, createdAt: { type: Date, default: Date.now, index: true } }, { versionKey: false })
+export const ModerationActionModel: Model<IModerationAction> = (mongoose.models.ModerationAction as Model<IModerationAction> | undefined) ?? model<IModerationAction>('ModerationAction', moderationSchema, 'moderationActions')

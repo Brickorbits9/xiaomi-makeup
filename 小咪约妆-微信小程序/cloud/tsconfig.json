@@ -1,0 +1,12 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["node"],
+    "baseUrl": ".",
+    "paths": {
+      "@makeup-tool/contracts": ["../packages/contracts/src/index.ts"],
+      "@makeup-tool/validation": ["../packages/validation/src/index.ts"]
+    }
+  },
+  "include": ["functions/**/*.ts", "shared/**/*.ts", "services/**/*.ts", "repositories/**/*.ts", "types/**/*.d.ts"]
+}

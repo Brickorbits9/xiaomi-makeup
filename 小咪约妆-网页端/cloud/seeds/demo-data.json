@@ -1,0 +1,770 @@
+{
+  "note": "小咪约妆演示数据；不代表真实用户、服务、价格、评价或订单。导入时使用对象 id 作为 CloudBase 文档 _id。",
+  "appConfig": [
+    {
+      "id": "main",
+      "defaultAreaId": "sysu-zhuhai",
+      "areas": [
+        {
+          "id": "sysu-zhuhai",
+          "name": "中山大学（珠海校区）",
+          "shortName": "中大珠海",
+          "city": "珠海",
+          "enabled": true
+        },
+        {
+          "id": "scnu-gz-university-town",
+          "name": "华南师范大学（广州大学城校区）",
+          "shortName": "华师大学城",
+          "city": "广州",
+          "enabled": true
+        },
+        {
+          "id": "sysu-guangzhou-south",
+          "name": "中山大学（广州校区南校园）",
+          "shortName": "中大南校园",
+          "city": "广州",
+          "enabled": false
+        },
+        {
+          "id": "sysu-guangzhou-north",
+          "name": "中山大学（广州校区北校园）",
+          "shortName": "中大北校园",
+          "city": "广州",
+          "enabled": false
+        },
+        {
+          "id": "sysu-shenzhen",
+          "name": "中山大学（深圳校区）",
+          "shortName": "中大深圳",
+          "city": "深圳",
+          "enabled": false
+        },
+        {
+          "id": "gdu-town",
+          "name": "广州大学城",
+          "shortName": "大学城",
+          "city": "广州",
+          "enabled": false
+        },
+        {
+          "id": "panyu",
+          "name": "广州番禺",
+          "shortName": "番禺",
+          "city": "广州",
+          "enabled": false
+        },
+        {
+          "id": "haizhu",
+          "name": "广州海珠",
+          "shortName": "海珠",
+          "city": "广州",
+          "enabled": false
+        },
+        {
+          "id": "tianhe",
+          "name": "广州天河",
+          "shortName": "天河",
+          "city": "广州",
+          "enabled": false
+        }
+      ],
+      "styleTags": [
+        "日常妆",
+        "约会妆",
+        "新娘妆",
+        "舞台妆",
+        "写真妆",
+        "角色妆"
+      ],
+      "sceneTags": [
+        "日常",
+        "毕业照",
+        "舞台演出",
+        "写真拍摄",
+        "婚礼",
+        "角色扮演"
+      ],
+      "priceRanges": [
+        {
+          "id": "all",
+          "label": "不限"
+        },
+        {
+          "id": "under-300",
+          "label": "¥300 以下",
+          "max": 300
+        },
+        {
+          "id": "300-600",
+          "label": "¥300–600",
+          "min": 300,
+          "max": 600
+        },
+        {
+          "id": "over-600",
+          "label": "¥600 以上",
+          "min": 600
+        }
+      ],
+      "supportNotice": "当前开放中山大学（珠海校区）与华南师范大学（广州大学城校区）；其他校区暂未开放。请先沟通费用、地点及取消约定，再回平台预约。透明化妆间筹备中，暂不接受场地预约。",
+      "updatedAt": "2026-08-04T08:00:00.000Z"
+    }
+  ],
+  "users": [
+    {
+      "id": "user-peach",
+      "openid": "demo-publisher-peach",
+      "role": "PUBLISHER",
+      "status": "ACTIVE",
+      "isDemo": true,
+      "createdAt": "2026-08-04T08:00:00.000Z",
+      "personalProfile": {
+        "nickname": "桃子妆造（演示）",
+        "avatar": "",
+        "bio": "虚构演示身份",
+        "gender": "female",
+        "updatedAt": "2026-08-04T08:00:00.000Z"
+      }
+    },
+    {
+      "id": "user-bridal",
+      "openid": "demo-publisher-bridal",
+      "role": "PUBLISHER",
+      "status": "ACTIVE",
+      "isDemo": true,
+      "createdAt": "2026-08-04T08:00:00.000Z",
+      "personalProfile": {
+        "nickname": "小禾造型（演示）",
+        "avatar": "",
+        "bio": "虚构演示身份",
+        "gender": "female",
+        "updatedAt": "2026-08-04T08:00:00.000Z"
+      }
+    },
+    {
+      "id": "user-stage",
+      "openid": "demo-publisher-stage",
+      "role": "PUBLISHER",
+      "status": "ACTIVE",
+      "isDemo": true,
+      "createdAt": "2026-08-04T08:00:00.000Z",
+      "personalProfile": {
+        "nickname": "橘光舞台妆（演示）",
+        "avatar": "",
+        "bio": "虚构演示身份",
+        "gender": "male",
+        "updatedAt": "2026-08-04T08:00:00.000Z"
+      }
+    },
+    {
+      "id": "user-character",
+      "openid": "demo-publisher-character",
+      "role": "PUBLISHER",
+      "status": "ACTIVE",
+      "isDemo": true,
+      "createdAt": "2026-08-04T08:00:00.000Z",
+      "personalProfile": {
+        "nickname": "雾玫角色妆（演示）",
+        "avatar": "",
+        "bio": "虚构演示身份",
+        "gender": "male",
+        "updatedAt": "2026-08-04T08:00:00.000Z"
+      }
+    },
+    {
+      "id": "user-pending",
+      "openid": "demo-publisher-pending",
+      "role": "PUBLISHER",
+      "status": "ACTIVE",
+      "isDemo": true,
+      "createdAt": "2026-08-04T08:00:00.000Z",
+      "personalProfile": {
+        "nickname": "待审核发布者（演示）",
+        "avatar": "",
+        "bio": "虚构演示身份",
+        "gender": "female",
+        "updatedAt": "2026-08-04T08:00:00.000Z"
+      }
+    },
+    {
+      "id": "user-rejected",
+      "openid": "demo-publisher-rejected",
+      "role": "PUBLISHER",
+      "status": "ACTIVE",
+      "isDemo": true,
+      "createdAt": "2026-08-04T08:00:00.000Z",
+      "personalProfile": {
+        "nickname": "驳回资料（演示）",
+        "avatar": "",
+        "bio": "虚构演示身份",
+        "gender": "male",
+        "updatedAt": "2026-08-04T08:00:00.000Z"
+      }
+    }
+  ],
+  "artistProfiles": [
+    {
+      "id": "artist-peach",
+      "userId": "user-peach",
+      "displayName": "桃子妆造（演示）",
+      "avatar": "/static/demo/everyday-peach.jpg",
+      "bio": "偏爱清透底妆和自然色彩，主要服务中山大学珠海校区日常、毕业照与轻写真场景。",
+      "areaIds": [
+        "sysu-zhuhai"
+      ],
+      "styles": [
+        "日常妆",
+        "约会妆",
+        "写真妆"
+      ],
+      "scenes": [
+        "日常",
+        "毕业照",
+        "写真拍摄"
+      ],
+      "referencePrice": 268,
+      "rating": 4.9,
+      "services": [
+        {
+          "id": "peach-daily",
+          "name": "清透日常妆",
+          "description": "基础妆面与简洁发型",
+          "referencePrice": 268,
+          "priceUnit": "次"
+        }
+      ],
+      "serviceNotes": "参考价格会因时间和复杂度调整，请先微信沟通确认。",
+      "contacts": {
+        "wechatId": "demo_peach_makeup",
+        "phone": "",
+        "showWechat": true,
+        "showPhone": false,
+        "contactConsentAt": "2026-08-04T08:00:00.000Z",
+        "contactUpdatedAt": "2026-08-04T08:00:00.000Z"
+      },
+      "status": "APPROVED",
+      "disabled": false,
+      "isDemo": true,
+      "createdAt": "2026-08-04T08:00:00.000Z",
+      "updatedAt": "2026-08-04T08:00:00.000Z",
+      "gender": "female",
+      "serviceGenderScope": "same_gender"
+    },
+    {
+      "id": "artist-bridal",
+      "userId": "user-bridal",
+      "displayName": "小禾造型（演示）",
+      "avatar": "/static/demo/bridal-glow.jpg",
+      "bio": "专注温柔新娘妆与正式活动妆，重视肤质呈现、轮廓平衡和整体造型的耐看度。",
+      "areaIds": [
+        "sysu-zhuhai"
+      ],
+      "styles": [
+        "新娘妆",
+        "写真妆"
+      ],
+      "scenes": [
+        "婚礼",
+        "写真拍摄"
+      ],
+      "referencePrice": 680,
+      "rating": 4.8,
+      "services": [
+        {
+          "id": "bridal-trial",
+          "name": "新娘试妆",
+          "description": "单次妆面与造型沟通",
+          "referencePrice": 680,
+          "priceUnit": "次"
+        }
+      ],
+      "serviceNotes": "先微信沟通交通与服务时长，再回来提交预约，由化妆师接受后确认档期。",
+      "contacts": {
+        "wechatId": "",
+        "phone": "13800000002",
+        "showWechat": false,
+        "showPhone": true,
+        "contactConsentAt": "2026-08-04T08:00:00.000Z",
+        "contactUpdatedAt": "2026-08-04T08:00:00.000Z"
+      },
+      "status": "APPROVED",
+      "disabled": false,
+      "isDemo": true,
+      "createdAt": "2026-08-04T08:00:00.000Z",
+      "updatedAt": "2026-08-04T08:00:00.000Z",
+      "gender": "female",
+      "serviceGenderScope": "all"
+    },
+    {
+      "id": "artist-stage",
+      "userId": "user-stage",
+      "displayName": "橘光舞台妆（演示）",
+      "avatar": "/static/demo/stage-coral.jpg",
+      "bio": "擅长舞台妆、社团演出妆和色彩创意妆，强调镜头与灯光适配。",
+      "areaIds": [
+        "sysu-zhuhai"
+      ],
+      "styles": [
+        "舞台妆",
+        "写真妆"
+      ],
+      "scenes": [
+        "舞台演出",
+        "写真拍摄"
+      ],
+      "referencePrice": 360,
+      "rating": 4.7,
+      "services": [
+        {
+          "id": "stage-single",
+          "name": "单人舞台妆",
+          "description": "舞台妆面与基础发型",
+          "referencePrice": 360,
+          "priceUnit": "次"
+        }
+      ],
+      "serviceNotes": "当前未公开联系方式。",
+      "contacts": {
+        "wechatId": "not_public_demo",
+        "phone": "13800000003",
+        "showWechat": false,
+        "showPhone": false,
+        "contactUpdatedAt": "2026-08-04T08:00:00.000Z"
+      },
+      "status": "APPROVED",
+      "disabled": false,
+      "isDemo": true,
+      "createdAt": "2026-08-04T08:00:00.000Z",
+      "updatedAt": "2026-08-04T08:00:00.000Z",
+      "gender": "male",
+      "serviceGenderScope": "all"
+    },
+    {
+      "id": "artist-character",
+      "userId": "user-character",
+      "displayName": "雾玫角色妆（演示）",
+      "avatar": "/static/demo/character-rose.jpg",
+      "bio": "提供原创角色妆、主题写真妆与轻舞台造型，支持根据服装配色讨论妆面方向。",
+      "areaIds": [
+        "sysu-zhuhai"
+      ],
+      "styles": [
+        "角色妆",
+        "写真妆"
+      ],
+      "scenes": [
+        "角色扮演",
+        "写真拍摄"
+      ],
+      "referencePrice": 420,
+      "rating": 4.8,
+      "services": [
+        {
+          "id": "character-basic",
+          "name": "原创角色妆",
+          "description": "不复刻受版权保护的具体角色",
+          "referencePrice": 420,
+          "priceUnit": "次"
+        }
+      ],
+      "serviceNotes": "不接受侵犯他人作品权利的展示需求。",
+      "contacts": {
+        "wechatId": "demo_rose_makeup",
+        "phone": "13800000004",
+        "showWechat": true,
+        "showPhone": true,
+        "contactConsentAt": "2026-08-04T08:00:00.000Z",
+        "contactUpdatedAt": "2026-08-04T08:00:00.000Z"
+      },
+      "status": "APPROVED",
+      "disabled": false,
+      "isDemo": true,
+      "createdAt": "2026-08-04T08:00:00.000Z",
+      "updatedAt": "2026-08-04T08:00:00.000Z",
+      "gender": "male",
+      "serviceGenderScope": "same_gender"
+    },
+    {
+      "id": "artist-pending",
+      "userId": "user-pending",
+      "displayName": "待审核发布者（演示）",
+      "avatar": "/static/demo/everyday-peach.jpg",
+      "bio": "这是一条待审核资料，仅在发布者与管理员页面出现，不应进入游客公开目录。",
+      "areaIds": [
+        "sysu-zhuhai"
+      ],
+      "styles": [
+        "日常妆"
+      ],
+      "scenes": [
+        "日常"
+      ],
+      "referencePrice": 299,
+      "services": [
+        {
+          "id": "pending-service",
+          "name": "日常妆",
+          "description": "待审核演示服务",
+          "referencePrice": 299,
+          "priceUnit": "次"
+        }
+      ],
+      "serviceNotes": "",
+      "contacts": {
+        "wechatId": "pending_not_public",
+        "phone": "",
+        "showWechat": true,
+        "showPhone": false,
+        "contactConsentAt": "2026-08-04T08:00:00.000Z",
+        "contactUpdatedAt": "2026-08-04T08:00:00.000Z"
+      },
+      "status": "PENDING",
+      "disabled": false,
+      "isDemo": true,
+      "createdAt": "2026-08-04T08:00:00.000Z",
+      "updatedAt": "2026-08-04T08:00:00.000Z",
+      "gender": "female",
+      "serviceGenderScope": "same_gender"
+    },
+    {
+      "id": "artist-rejected",
+      "userId": "user-rejected",
+      "displayName": "驳回资料（演示）",
+      "avatar": "/static/demo/stage-coral.jpg",
+      "bio": "这是一条被驳回的演示资料，不应进入游客公开目录。",
+      "areaIds": [
+        "sysu-zhuhai"
+      ],
+      "styles": [
+        "舞台妆"
+      ],
+      "scenes": [
+        "舞台演出"
+      ],
+      "referencePrice": 300,
+      "services": [
+        {
+          "id": "rejected-service",
+          "name": "舞台妆",
+          "description": "驳回演示服务",
+          "referencePrice": 300,
+          "priceUnit": "次"
+        }
+      ],
+      "serviceNotes": "",
+      "contacts": {
+        "wechatId": "",
+        "phone": "",
+        "showWechat": false,
+        "showPhone": false
+      },
+      "status": "REJECTED",
+      "rejectReason": "请补充更清晰的头像和服务说明。",
+      "disabled": false,
+      "isDemo": true,
+      "createdAt": "2026-08-04T08:00:00.000Z",
+      "updatedAt": "2026-08-04T08:00:00.000Z",
+      "gender": "male",
+      "serviceGenderScope": "same_gender"
+    }
+  ],
+  "works": [
+    {
+      "id": "work-01",
+      "artistId": "artist-peach",
+      "image": "/static/demo/everyday-peach.jpg",
+      "title": "清透桃色日常妆",
+      "description": "清透桃色日常妆为演示作品，用于验证浏览、筛选与详情展示。",
+      "tags": [
+        "清透",
+        "自然"
+      ],
+      "style": "日常妆",
+      "scene": "日常",
+      "areaId": "sysu-zhuhai",
+      "referencePrice": 268,
+      "favoriteCount": 26,
+      "status": "APPROVED",
+      "rightsConfirmed": true,
+      "isDemo": true,
+      "createdAt": "2026-08-04T08:00:00.000Z",
+      "updatedAt": "2026-08-04T08:00:00.000Z"
+    },
+    {
+      "id": "work-02",
+      "artistId": "artist-peach",
+      "image": "/static/demo/everyday-peach.jpg",
+      "title": "毕业照柔光妆",
+      "description": "毕业照柔光妆为演示作品，用于验证浏览、筛选与详情展示。",
+      "tags": [
+        "毕业照",
+        "柔光"
+      ],
+      "style": "写真妆",
+      "scene": "毕业照",
+      "areaId": "sysu-zhuhai",
+      "referencePrice": 398,
+      "status": "APPROVED",
+      "rightsConfirmed": true,
+      "isDemo": true,
+      "createdAt": "2026-08-04T08:00:00.000Z",
+      "updatedAt": "2026-08-04T08:00:00.000Z"
+    },
+    {
+      "id": "work-03",
+      "artistId": "artist-peach",
+      "image": "/static/demo/everyday-peach.jpg",
+      "title": "晴日约会奶油肌",
+      "description": "晴日约会奶油肌为演示作品，用于验证浏览、筛选与详情展示。",
+      "tags": [
+        "奶油肌",
+        "约会"
+      ],
+      "style": "约会妆",
+      "scene": "写真拍摄",
+      "areaId": "sysu-zhuhai",
+      "referencePrice": 398,
+      "favoriteCount": 18,
+      "status": "APPROVED",
+      "rightsConfirmed": true,
+      "isDemo": true,
+      "createdAt": "2026-08-04T08:00:00.000Z",
+      "updatedAt": "2026-08-04T08:00:00.000Z"
+    },
+    {
+      "id": "work-04",
+      "artistId": "artist-bridal",
+      "image": "/static/demo/bridal-glow.jpg",
+      "title": "温柔光感新娘妆",
+      "description": "温柔光感新娘妆为演示作品，用于验证浏览、筛选与详情展示。",
+      "tags": [
+        "新娘",
+        "光感"
+      ],
+      "style": "新娘妆",
+      "scene": "婚礼",
+      "areaId": "sysu-zhuhai",
+      "referencePrice": 1680,
+      "favoriteCount": 31,
+      "status": "APPROVED",
+      "rightsConfirmed": true,
+      "isDemo": true,
+      "createdAt": "2026-08-04T08:00:00.000Z",
+      "updatedAt": "2026-08-04T08:00:00.000Z"
+    },
+    {
+      "id": "work-05",
+      "artistId": "artist-bridal",
+      "image": "/static/demo/bridal-glow.jpg",
+      "title": "试妆自然眉眼",
+      "description": "试妆自然眉眼为演示作品，用于验证浏览、筛选与详情展示。",
+      "tags": [
+        "试妆",
+        "自然"
+      ],
+      "style": "新娘妆",
+      "scene": "婚礼",
+      "areaId": "sysu-zhuhai",
+      "referencePrice": 680,
+      "status": "APPROVED",
+      "rightsConfirmed": true,
+      "isDemo": true,
+      "createdAt": "2026-08-04T08:00:00.000Z",
+      "updatedAt": "2026-08-04T08:00:00.000Z"
+    },
+    {
+      "id": "work-06",
+      "artistId": "artist-bridal",
+      "image": "/static/demo/bridal-glow.jpg",
+      "title": "正式活动低盘发",
+      "description": "正式活动低盘发为演示作品，用于验证浏览、筛选与详情展示。",
+      "tags": [
+        "盘发",
+        "正式"
+      ],
+      "style": "写真妆",
+      "scene": "写真拍摄",
+      "areaId": "sysu-zhuhai",
+      "referencePrice": 760,
+      "status": "APPROVED",
+      "rightsConfirmed": true,
+      "isDemo": true,
+      "createdAt": "2026-08-04T08:00:00.000Z",
+      "updatedAt": "2026-08-04T08:00:00.000Z"
+    },
+    {
+      "id": "work-07",
+      "artistId": "artist-stage",
+      "image": "/static/demo/stage-coral.jpg",
+      "title": "珊瑚色舞台眼线",
+      "description": "珊瑚色舞台眼线为演示作品，用于验证浏览、筛选与详情展示。",
+      "tags": [
+        "舞台",
+        "色彩"
+      ],
+      "style": "舞台妆",
+      "scene": "舞台演出",
+      "areaId": "sysu-zhuhai",
+      "referencePrice": 360,
+      "favoriteCount": 14,
+      "status": "APPROVED",
+      "rightsConfirmed": true,
+      "isDemo": true,
+      "createdAt": "2026-08-04T08:00:00.000Z",
+      "updatedAt": "2026-08-04T08:00:00.000Z"
+    },
+    {
+      "id": "work-08",
+      "artistId": "artist-stage",
+      "image": "/static/demo/stage-coral.jpg",
+      "title": "社团演出高辨识妆",
+      "description": "社团演出高辨识妆为演示作品，用于验证浏览、筛选与详情展示。",
+      "tags": [
+        "演出",
+        "镜头感"
+      ],
+      "style": "舞台妆",
+      "scene": "舞台演出",
+      "areaId": "sysu-zhuhai",
+      "referencePrice": 320,
+      "status": "APPROVED",
+      "rightsConfirmed": true,
+      "isDemo": true,
+      "createdAt": "2026-08-04T08:00:00.000Z",
+      "updatedAt": "2026-08-04T08:00:00.000Z"
+    },
+    {
+      "id": "work-09",
+      "artistId": "artist-stage",
+      "image": "/static/demo/stage-coral.jpg",
+      "title": "创意写真暖色妆",
+      "description": "创意写真暖色妆为演示作品，用于验证浏览、筛选与详情展示。",
+      "tags": [
+        "创意",
+        "暖色"
+      ],
+      "style": "写真妆",
+      "scene": "写真拍摄",
+      "areaId": "sysu-zhuhai",
+      "referencePrice": 420,
+      "status": "APPROVED",
+      "rightsConfirmed": true,
+      "isDemo": true,
+      "createdAt": "2026-08-04T08:00:00.000Z",
+      "updatedAt": "2026-08-04T08:00:00.000Z"
+    },
+    {
+      "id": "work-10",
+      "artistId": "artist-character",
+      "image": "/static/demo/character-rose.jpg",
+      "title": "雾玫原创角色妆",
+      "description": "雾玫原创角色妆为演示作品，用于验证浏览、筛选与详情展示。",
+      "tags": [
+        "原创",
+        "雾玫"
+      ],
+      "style": "角色妆",
+      "scene": "角色扮演",
+      "areaId": "sysu-zhuhai",
+      "referencePrice": 420,
+      "status": "APPROVED",
+      "rightsConfirmed": true,
+      "isDemo": true,
+      "createdAt": "2026-08-04T08:00:00.000Z",
+      "updatedAt": "2026-08-04T08:00:00.000Z"
+    },
+    {
+      "id": "work-11",
+      "artistId": "artist-character",
+      "image": "/static/demo/character-rose.jpg",
+      "title": "冷调主题写真妆",
+      "description": "冷调主题写真妆为演示作品，用于验证浏览、筛选与详情展示。",
+      "tags": [
+        "冷调",
+        "主题"
+      ],
+      "style": "写真妆",
+      "scene": "写真拍摄",
+      "areaId": "sysu-zhuhai",
+      "referencePrice": 560,
+      "status": "APPROVED",
+      "rightsConfirmed": true,
+      "isDemo": true,
+      "createdAt": "2026-08-04T08:00:00.000Z",
+      "updatedAt": "2026-08-04T08:00:00.000Z"
+    },
+    {
+      "id": "work-12",
+      "artistId": "artist-character",
+      "image": "/static/demo/character-rose.jpg",
+      "title": "轻舞台角色造型",
+      "description": "轻舞台角色造型为演示作品，用于验证浏览、筛选与详情展示。",
+      "tags": [
+        "角色",
+        "造型"
+      ],
+      "style": "角色妆",
+      "scene": "舞台演出",
+      "areaId": "sysu-zhuhai",
+      "referencePrice": 620,
+      "status": "APPROVED",
+      "rightsConfirmed": true,
+      "isDemo": true,
+      "createdAt": "2026-08-04T08:00:00.000Z",
+      "updatedAt": "2026-08-04T08:00:00.000Z"
+    },
+    {
+      "id": "work-pending",
+      "artistId": "artist-pending",
+      "image": "/static/demo/everyday-peach.jpg",
+      "title": "待审核作品",
+      "description": "待审核演示作品，不应进入游客公开目录。",
+      "tags": [
+        "待审核"
+      ],
+      "style": "日常妆",
+      "scene": "日常",
+      "areaId": "sysu-zhuhai",
+      "referencePrice": 299,
+      "status": "PENDING",
+      "rightsConfirmed": true,
+      "isDemo": true,
+      "createdAt": "2026-08-04T08:00:00.000Z",
+      "updatedAt": "2026-08-04T08:00:00.000Z"
+    },
+    {
+      "id": "work-rejected",
+      "artistId": "artist-rejected",
+      "image": "/static/demo/stage-coral.jpg",
+      "title": "驳回作品",
+      "description": "被驳回的演示作品，不应进入游客公开目录。",
+      "tags": [
+        "驳回"
+      ],
+      "style": "舞台妆",
+      "scene": "舞台演出",
+      "areaId": "sysu-zhuhai",
+      "referencePrice": 300,
+      "status": "REJECTED",
+      "rejectReason": "作品说明不足。",
+      "rightsConfirmed": true,
+      "isDemo": true,
+      "createdAt": "2026-08-04T08:00:00.000Z",
+      "updatedAt": "2026-08-04T08:00:00.000Z"
+    }
+  ],
+  "feedbackReports": [
+    {
+      "id": "report-demo-1",
+      "targetType": "WORK",
+      "targetId": "work-08",
+      "reason": "FALSE_INFORMATION",
+      "description": "演示举报：请核对服务说明。",
+      "status": "PENDING",
+      "isDemo": true,
+      "createdAt": "2026-08-04T08:00:00.000Z",
+      "updatedAt": "2026-08-04T08:00:00.000Z"
+    }
+  ]
+}

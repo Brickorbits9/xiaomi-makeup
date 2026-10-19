@@ -1,0 +1,32 @@
+{
+  "name": "@makeup-tool/miniapp",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev:mp-weixin": "uni -p mp-weixin",
+    "dev:h5": "uni -p h5",
+    "build:mp-weixin": "uni build -p mp-weixin && node ../../scripts/check-weixin-styles.mjs && cd ../.. && node scripts/check-weixin-bundle.mjs",
+    "build:h5": "uni build -p h5",
+    "typecheck": "vue-tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@cloudbase/js-sdk": "3.10.2",
+    "@dcloudio/uni-app": "3.0.0-4060620250520001",
+    "@dcloudio/uni-components": "3.0.0-4060620250520001",
+    "@dcloudio/uni-h5": "3.0.0-4060620250520001",
+    "@dcloudio/uni-mp-weixin": "3.0.0-4060620250520001",
+    "@makeup-tool/contracts": "workspace:*",
+    "@makeup-tool/validation": "workspace:*",
+    "@mediapipe/tasks-vision": "0.10.21",
+    "pinia": "^2.1.7",
+    "vue": "3.4.21"
+  },
+  "devDependencies": {
+    "@dcloudio/types": "^3.4.15",
+    "@dcloudio/vite-plugin-uni": "3.0.0-4060620250520001",
+    "@vue/compiler-sfc": "3.4.21",
+    "sass": "^1.77.8",
+    "vite": "5.2.8",
+    "vue-tsc": "^2.0.29"
+  }
+}

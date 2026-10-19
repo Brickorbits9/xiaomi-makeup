@@ -1,0 +1,17 @@
+{
+  "collections": ["analyticsDaily", "analyticsVisitors", "analyticsDedupe", "analyticsRateLimits", "analyticsBookingCohorts"],
+  "indexes": [
+    { "collection": "analyticsDaily", "fields": [{ "field": "day", "order": "asc" }] },
+    { "collection": "analyticsVisitors", "fields": [{ "field": "day", "order": "asc" }] },
+    { "collection": "analyticsDedupe", "fields": [{ "field": "day", "order": "asc" }] },
+    { "collection": "analyticsRateLimits", "fields": [{ "field": "day", "order": "asc" }] },
+    { "collection": "analyticsBookingCohorts", "fields": [{ "field": "day", "order": "asc" }] }
+  ],
+  "retention": {
+    "analyticsRateLimits": "清理早于北京时间前 2 天的 day 记录。",
+    "analyticsVisitors": "清理早于北京时间前 35 天的 day 记录。",
+    "analyticsDedupe": "browser-* 可清理早于前 35 天的 day 记录；server-* 保留以保证业务事件全局去重。",
+    "analyticsBookingCohorts": "保留脱敏汇总关联以支持跨日确认；只含 HMAC 编号、日期及确认状态。",
+    "analyticsDaily": "仅无个人身份的每日汇总，可长期保留。"
+  }
+}
