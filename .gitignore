@@ -41,3 +41,5 @@
 **/*.log
 /90_历史归档/**/video-source/
 !docs/verification/**/*.log
+/docs/business/
+/docs/verification/**/business-plan/
