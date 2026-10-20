@@ -1,0 +1,10 @@
+{
+  "name": "milow-campus",
+  "version": "1.1.0",
+  "private": true,
+  "description": "小咪约妆双端源码与迭代文档",
+  "scripts":
+  {
+    "verify:iteration": "node scripts/verify-iteration.mjs"
+  }
+}

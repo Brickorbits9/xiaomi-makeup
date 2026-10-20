@@ -40,3 +40,4 @@
 **/*.pyc
 **/*.log
 /90_历史归档/**/video-source/
+!docs/verification/**/*.log
