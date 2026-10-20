@@ -8,6 +8,7 @@
 
 - [商业与收费决定](docs/decisions/2026-10-19-双边服务费.md)
 - [当前产品与商业迭代方案](docs/plans/校园品牌与AI预约协作.md)
+- [投资人商业计划书](docs/business/2026-10-20/小咪约妆商业计划书_投资人版.pdf)
 - [文档目录](docs/README.md)
 - [版本记录](CHANGELOG.md)
 - [v1.1.0发布说明](docs/releases/v1.1.0.md)
