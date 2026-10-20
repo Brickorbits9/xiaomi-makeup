@@ -1,5 +1,5 @@
 import { BookingStatus, ErrorCode, ReviewStatus, UserRole, type ArtistProfile, type Booking } from '@makeup-tool/contracts'
-import { assertBookingTransition, isBlockingBooking, normalizeBookingInput, getGenderBookingError, getServiceAreaError } from '@makeup-tool/validation'
+import { createBookingFeeSnapshot, assertBookingDemandContext, assertBookingTransition, isBlockingBooking, normalizeBookingInput, getGenderBookingError, getServiceAreaError } from '@makeup-tool/validation'
 import { listAll, withId } from '../../repositories/collections'
 import { notify } from '../../shared/notifications'
 import { expirePendingBookings } from '../../shared/bookingExpiry'
@@ -38,6 +38,7 @@ export const main = createMain(async (action, payload) => {
       const config = (await transaction.collection('appConfig').doc('main').get()).data as import('@makeup-tool/contracts').AppConfig | undefined
       if (!config) throw new AppError(ErrorCode.VALIDATION_ERROR, '服务地区尚未配置')
       const areaError = getServiceAreaError(profile.areaIds, config, false); if (areaError) throw new AppError(ErrorCode.VALIDATION_ERROR, areaError)
+      validated(() => assertBookingDemandContext(input.demandSnapshot, profile.areaIds, config))
       const service = profile.services.find((item) => item.id === input.serviceId)
       if (!service) throw new AppError(ErrorCode.VALIDATION_ERROR, '该服务已变化，请重新选择')
       if (service.maxPeople && input.people > service.maxPeople) throw new AppError(ErrorCode.VALIDATION_ERROR, '预约人数超出该服务的接待人数')
@@ -47,7 +48,7 @@ export const main = createMain(async (action, payload) => {
       await consumerRef.update({ data: { reservationRevision: db.command.inc(1) } })
       await transaction.collection('artistProfiles').doc(input.artistId).update({ data: { reservationRevision: db.command.inc(1) } })
       await reserveSlot(transaction, profile.id, { id, startAt: input.startAt, endAt: input.endAt, kind: 'booking' })
-      const booking: Booking = { ...input, id, consumerId: user.id, publisherUserId: profile.userId, artistName: profile.displayName, serviceName: service.name, referencePrice: service.referencePrice, priceUnit: service.priceUnit, contactPhone: consumer.phone!, status: BookingStatus.REQUESTED, expiresAt: new Date(Math.min(Date.parse(createdAt) + 24 * 3600_000, Date.parse(input.startAt))).toISOString(), createdAt, updatedAt: createdAt }
+      const booking: Booking = { ...input, ...createBookingFeeSnapshot(service, input.people), id, consumerId: user.id, publisherUserId: profile.userId, artistName: profile.displayName, serviceName: service.name, referencePrice: service.referencePrice, priceUnit: service.priceUnit, contactPhone: consumer.phone!, status: BookingStatus.REQUESTED, expiresAt: new Date(Math.min(Date.parse(createdAt) + 24 * 3600_000, Date.parse(input.startAt))).toISOString(), createdAt, updatedAt: createdAt }
       await transaction.collection('bookings').doc(id).set({ data: booking as unknown as Record<string, unknown> })
       await notify(transaction, { userId: profile.userId, bookingId: id, kind: 'BOOKING_NEW', title: '收到新的预约申请', body: `${input.consumerName} 预约了 ${service.name}，请查看时间并确认接约。` })
       await notify(transaction, { userId: user.id, bookingId: id, kind: 'BOOKING_STATUS', title: '预约申请已提交', body: `已向 ${profile.displayName} 提交预约，请等待化妆师确认。` })
@@ -82,6 +83,7 @@ export const main = createMain(async (action, payload) => {
         const config = (await transaction.collection('appConfig').doc('main').get()).data as import('@makeup-tool/contracts').AppConfig | undefined
         if (!config) throw new AppError(ErrorCode.VALIDATION_ERROR, '服务地区尚未配置')
         const areaError = getServiceAreaError(profile.areaIds, config, false); if (areaError) throw new AppError(ErrorCode.VALIDATION_ERROR, areaError)
+        validated(() => assertBookingDemandContext(item.demandSnapshot, profile.areaIds, config))
         await consumerRef.update({ data: { reservationRevision: db.command.inc(1) } })
         await profileRef.update({ data: { reservationRevision: db.command.inc(1) } })
       }

@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import BrandLoading from '@/components/BrandLoading.vue'
+import ServiceFeeBreakdown from '@/components/ServiceFeeBreakdown.vue'
+import ConfirmedDemand from '@/components/ConfirmedDemand.vue'
 import { isRegistered } from '@/utils/authAccess'
 import { registeredUiAction } from '@/utils/registeredUi'
 
@@ -17,7 +19,9 @@ import { downloadBookingCalendar } from '@/services/browserCapabilities'
     <view class="booking-card__head"><view><text>{{ mode === 'artist' ? booking.consumerName : booking.artistName }}</text><text>{{ booking.serviceName }} · {{ booking.people }} 人</text></view><text class="status" :class="`status--${booking.status.toLowerCase()}`">{{ bookingStatusText[booking.status] }}</text></view>
     <view class="booking-card__fact booking-card__time"><XiamiIcon name="calendar" :size="20" /><text>{{ bookingTime(booking.startAt, booking.endAt) }}</text></view>
     <view class="booking-card__fact"><XiamiIcon name="location" tone="muted" :size="18" /><text>{{ booking.location || '地点待双方确认' }}</text></view><view class="booking-card__fact"><XiamiIcon name="brush" tone="muted" :size="18" /><text>参考 {{ booking.referencePrice > 0 ? `¥${booking.referencePrice} / ${booking.priceUnit}` : '费用待确认' }} · 以微信协商为准</text></view>
-    <text v-if="mode === 'artist' && booking.contactPhone" class="booking-card__detail">联系电话：{{ booking.contactPhone }}</text><text v-if="mode === 'artist' && booking.contactEmail" class="booking-card__detail">联络邮箱：{{ booking.contactEmail }}</text><text v-if="booking.notes" class="booking-card__detail">准备事项：{{ booking.notes }}</text><text v-if="booking.statusReason" class="booking-card__reason">处理说明：{{ booking.statusReason }}</text>
+    <ConfirmedDemand v-if="booking.demandSnapshot" :demand="booking.demandSnapshot" />
+    <ServiceFeeBreakdown :estimate="booking.feeEstimate" :role="mode" compact />
+    <text v-if="mode === 'artist' && booking.contactPhone" class="booking-card__detail">联系电话：{{ booking.contactPhone }}</text><text v-if="mode === 'artist' && booking.contactEmail" class="booking-card__detail">联络邮箱：{{ booking.contactEmail }}</text><text v-if="booking.notes && !booking.demandSnapshot" class="booking-card__detail">准备事项：{{ booking.notes }}</text><text v-if="booking.statusReason" class="booking-card__reason">处理说明：{{ booking.statusReason }}</text>
     <text v-if="mode === 'consumer' && artistUnavailable" class="booking-card__reason">该化妆师当前公开主页不可访问，请通过此前联系方式核对履约。预约记录仍保留。</text>
     <BrandLoading v-if="busy" variant="inline" label="正在更新预约" /><view class="booking-card__actions">
       <template v-if="mode === 'artist'"><button v-if="booking.status === BookingStatus.REQUESTED && Date.parse(booking.startAt) > Date.now()" :disabled="isRegistered() && (busy)" @tap="registeredUiAction(() => { $emit('update', BookingStatus.CONFIRMED) })">接受预约</button><button v-if="booking.status === BookingStatus.REQUESTED && Date.parse(booking.startAt) > Date.now()" class="secondary" :disabled="isRegistered() && (busy)" @tap="registeredUiAction(() => { $emit('update', BookingStatus.DECLINED) })">暂不接受</button><button v-if="booking.status === BookingStatus.CONFIRMED && Date.parse(booking.endAt) <= Date.now()" :disabled="isRegistered() && (busy)" @tap="registeredUiAction(() => { $emit('update', BookingStatus.COMPLETED) })">标记已完成</button><button v-if="booking.archiveConsent && (booking.status === BookingStatus.CONFIRMED || booking.status === BookingStatus.COMPLETED)" class="secondary" :disabled="isRegistered() && (busy)" @tap="registeredUiAction(() => { $emit('archive') })">建立客户档案</button></template>

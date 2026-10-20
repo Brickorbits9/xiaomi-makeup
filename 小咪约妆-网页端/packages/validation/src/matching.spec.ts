@@ -10,6 +10,18 @@ const feedback = (change: Partial<MatchFeedback> = {}): MatchFeedback => ({ id: 
 const withService = (service: Partial<ServiceItem>) => ({ ...catalog, artists: [{ ...demoArtists[0]!, services: [{ ...demoArtists[0]!.services[0]!, ...service }] }] })
 
 describe('需求提取和用户确认', () => {
+  it.each([
+    ['中大珠海毕业照，日常妆', '毕业照'],
+    ['中大珠海舞台演出，想要日常妆', '舞台演出'],
+    ['中大珠海写真拍摄，喜欢日常妆', '写真拍摄'],
+    ['中大珠海日常约会，日常妆', '日常'],
+  ])('具体场景与日常风格分别识别 %s', (text, scene) =>
+  {
+    const result = parseDemandLocally(text, demoConfig).demand
+    expect(result.scene).toBe(scene)
+    expect(result.style).toBe('日常妆')
+  })
+
   it.each([['中山大学（珠海校区）', 'sysu-zhuhai'], ['中山大学珠海校区', 'sysu-zhuhai'], ['华南师范大学（广州大学城校区）', 'scnu-gz-university-town'], ['华南师范大学广州大学城校区', 'scnu-gz-university-town'], ['华南师范大学广州校区大学城校园', 'scnu-gz-university-town'], ['华师大学城', 'scnu-gz-university-town']])('识别校园名称 %s', (name, areaId) => {
     expect(parseDemandLocally(`${name}拍写真`, demoConfig).demand.areaId).toBe(areaId)
   })

@@ -1,4 +1,47 @@
 import mongoose, { Schema, model, type Model, type Types } from 'mongoose'
+import type { MakeupDemand, ServiceFeeBreakdown, ServiceFeeEstimate, ServiceFeeRule } from '@makeup-tool/contracts'
+
+const feeRuleSchema = new Schema<ServiceFeeRule>(
+{
+  version: String,
+  currency: { type: String, enum: ['CNY'] },
+  consumerRateBps: Number,
+  artistRateBps: Number,
+}, { _id: false })
+
+const feeBreakdownSchema = new Schema<ServiceFeeBreakdown>(
+{
+  rule: feeRuleSchema,
+  baseAmountCents: Number,
+  consumerFeeCents: Number,
+  artistFeeCents: Number,
+  consumerPayableCents: Number,
+  artistReceivableCents: Number,
+  platformFeeCents: Number,
+}, { _id: false })
+
+const feeEstimateSchema = new Schema<ServiceFeeEstimate>(
+{
+  basis: { type: String, enum: ['REFERENCE_ONLY'] },
+  unitPriceCents: Number,
+  priceUnit: String,
+  quantity: Number,
+  breakdown: feeBreakdownSchema,
+}, { _id: false })
+
+const demandSnapshotSchema = new Schema<MakeupDemand>(
+{
+  areaId: String,
+  scene: String,
+  style: String,
+  budgetPerPerson: Number,
+  people: Number,
+  date: String,
+  finishTime: String,
+  needsHair: Boolean,
+  onSite: Boolean,
+  notes: String,
+}, { _id: false })
 
 export interface IBooking {
   artistId: Types.ObjectId; consumerId: Types.ObjectId; publisherUserId: Types.ObjectId
@@ -6,6 +49,10 @@ export interface IBooking {
   consumerName: string; contactPhone: string; startAt: Date; endAt: Date; people: number; location: string; notes: string
   contactConfirmed: boolean; archiveConsent: boolean; status: 'REQUESTED' | 'CONFIRMED' | 'DECLINED' | 'CANCELLED' | 'COMPLETED'; statusReason?: string
   requestExpiresAt: Date; reminderQueuedAt?: Date; createdAt: Date; updatedAt: Date
+  feeRule?: ServiceFeeRule
+  feeEstimate?: ServiceFeeEstimate | null
+  paymentStatus?: 'NOT_ENABLED'
+  demandSnapshot?: MakeupDemand
 }
 const bookingSchema = new Schema<IBooking>({
   artistId: { type: Schema.Types.ObjectId, ref: 'ArtistProfile', required: true, index: true }, consumerId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true }, publisherUserId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
@@ -13,6 +60,10 @@ const bookingSchema = new Schema<IBooking>({
   consumerName: { type: String, required: true, maxlength: 40 }, contactPhone: { type: String, required: true, maxlength: 30 }, startAt: { type: Date, required: true }, endAt: { type: Date, required: true }, people: { type: Number, min: 1, max: 100 }, location: { type: String, maxlength: 120 }, notes: { type: String, maxlength: 500 },
   contactConfirmed: { type: Boolean, required: true }, archiveConsent: { type: Boolean, default: false }, status: { type: String, enum: ['REQUESTED', 'CONFIRMED', 'DECLINED', 'CANCELLED', 'COMPLETED'], default: 'REQUESTED', index: true }, statusReason: { type: String, maxlength: 300 }, requestExpiresAt: { type: Date, required: true, index: true },
   reminderQueuedAt: Date,
+  feeRule: feeRuleSchema,
+  feeEstimate: { type: feeEstimateSchema, default: null },
+  paymentStatus: { type: String, enum: ['NOT_ENABLED'] },
+  demandSnapshot: demandSnapshotSchema,
 }, { timestamps: true, versionKey: false })
 bookingSchema.index({ publisherUserId: 1, startAt: 1, status: 1 })
 bookingSchema.index({ consumerId: 1, startAt: -1 })

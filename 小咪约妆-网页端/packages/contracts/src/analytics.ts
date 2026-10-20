@@ -10,6 +10,9 @@ export interface AnalyticsDay {
   contactClicks: number
   bookingRequested: number
   bookingConfirmed: number
+  bookingCompleted: number
+  bookingCancelled: number
+  bookingDeclined: number
   cohortConfirmed: number
   sources: Record<AnalyticsSource, AnalyticsSourceCount>
 }

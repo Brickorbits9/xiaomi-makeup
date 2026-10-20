@@ -1,4 +1,4 @@
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { defineStore } from 'pinia'
 import {
   AccountStatus,
@@ -20,6 +20,7 @@ import {
 import { demandSignature, filterWorks, isPublicArtist, normalizeMakeupDemand, rankMakeupCandidates, summarizeMatchFeedback, toDisplayArtist, toggleFavoriteIds, validateArtistProfile, validateWork, isGender, isServiceGenderScope, getServiceAreaError, normalizeCampusPilotConfig, isEnabledCampusArea } from '@makeup-tool/validation'
 import { demoArtists, demoConfig, demoReports, demoWorks } from '@/data/seed'
 import { createPortalState } from './portal'
+import { clearDemandHandoffs } from '@/utils/demandHandoff'
 import { configureAuthAccess, requireRegisteredAction, type LoginIntent } from '@/utils/authAccess'
 import { confirmWebPhoneChange, loginWebEmail, loginWebPhone, logoutWeb } from '@/services/webAuth'
 import { trackPageView } from '@/services/analytics'
@@ -89,6 +90,11 @@ export const useMakeupToolStore = defineStore('makeupTool', () => {
   const currentPublisherId = ref('artist-pending')
   let loginAttemptRevision = 0
   const portal = createPortalState({ signedIn, sessionRole, currentPublisherId, artists, works, config, onPersist: persist, refreshPublicCatalog: () => loadPublicCatalog({ force: true }) })
+  watch(() =>
+  {
+    const account = portal.account.value
+    return account ? `${account.id}:${account.role}:${Boolean(account.phoneBound)}:${Boolean(account.emailBound)}:${account.status}` : ''
+  }, clearDemandHandoffs, { flush: 'sync' })
   configureAuthAccess(() => ({ registered: Boolean(portal.registered.value), role: sessionRole.value }))
   setSessionInvalidationHandler(signOut)
   const hydrated = ref(false)
@@ -300,7 +306,7 @@ export const useMakeupToolStore = defineStore('makeupTool', () => {
   }
   function recordMatchFeedback(sessionId: string, demand: MakeupDemand, artistId: string, kind: MatchFeedback['kind'], reason?: MatchFeedbackReason) {
     if (!requireRegisteredAction()) return
-    if (!sessionId || !matchCandidates(demand).some((candidate) => candidate.artistId === artistId)) return
+    if (!sessionId || !matchCandidates(demand.people > 1 ? { ...demand, people: 1 } : demand).some((candidate) => candidate.artistId === artistId)) return
     const signature = demandSignature(normalizeMakeupDemand(demand, config.value))
     const item: MatchFeedback = { id: newId('match-feedback'), sessionId, artistId, demandSignature: signature, kind, ...(kind === 'not_suitable' && reason ? { reason } : {}), createdAt: now() }
     matchFeedback.value = [...matchFeedback.value.filter((existing) => !(existing.sessionId === sessionId && existing.artistId === artistId && existing.demandSignature === signature && (kind === 'contact_intent' ? existing.kind === kind : existing.kind !== 'contact_intent'))), item].slice(-200)

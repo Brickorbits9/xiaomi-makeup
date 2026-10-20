@@ -74,10 +74,12 @@ describe('Three-portal REST authorization and scheduling', () => {
     vi.spyOn(ScheduleSlotModel, 'insertMany').mockImplementation(async (documents) => { for (const value of documents as unknown as Array<{ artistId: unknown; at: Date }>) { const key = `${value.artistId}:${value.at.toISOString()}`; if (occupied.has(key)) throw Object.assign(new Error('duplicate slot'), { code: 11000 }); occupied.add(key) } return [] as never })
     const write = vi.spyOn(BookingModel, 'create').mockImplementation(async (values) => (values as unknown as object[]).map((item) => new BookingModel({ ...item, createdAt: now, updatedAt: now })) as never)
     vi.spyOn(NotificationModel, 'updateOne').mockResolvedValue({} as never)
-    const results = await Promise.all([request('/reservations', { ...form(), referencePrice: 1, contactPhone: 'attacker', publisherUserId: String(consumerId) }, 'POST'), request('/reservations', form(), 'POST')])
+    const results = await Promise.all([request('/reservations', { ...form(), demandSnapshot: { areaId: 'sysu-zhuhai', scene: '', style: '', people: 1, date: bookingCalendarDate(tomorrow.toISOString()), notes: '核对过的需求', identity: 'forged' }, referencePrice: 1, feeRule: { consumerRateBps: 0 }, feeEstimate: { baseAmountCents: 1 }, paymentStatus: 'PAID', contactPhone: 'attacker', publisherUserId: String(consumerId) }, 'POST'), request('/reservations', form(), 'POST')])
     expect(results.map((result) => result.status).sort()).toEqual([201, 409])
     const saved = (write.mock.calls[0]?.[0] as unknown as Array<Record<string, unknown>>)[0]
     expect(saved).toMatchObject({ referencePrice: 300, contactPhone: '13812345678', publisherUserId: publisherId })
+    expect(saved?.demandSnapshot).toEqual({ areaId: 'sysu-zhuhai', scene: '', style: '', people: 1, date: bookingCalendarDate(tomorrow.toISOString()), notes: '核对过的需求' })
+    expect(saved).toMatchObject({ feeRule: { consumerRateBps: 500, artistRateBps: 500 }, feeEstimate: { basis: 'REFERENCE_ONLY', breakdown: { baseAmountCents: 30000, consumerPayableCents: 31500, artistReceivableCents: 28500, platformFeeCents: 3000 } }, paymentStatus: 'NOT_ENABLED' })
     expect(ScheduleSlotModel.schema.indexes()).toContainEqual([{ artistId: 1, at: 1 }, expect.objectContaining({ unique: true })])
   })
   it('denies another participant booking changes and a client archive without customer consent', async () => {

@@ -382,7 +382,36 @@ export enum BookingStatus {
   COMPLETED = 'COMPLETED',
 }
 
-export interface BookingInput {
+export interface ServiceFeeRule
+{
+  version: string
+  currency: 'CNY'
+  consumerRateBps: number
+  artistRateBps: number
+}
+
+export interface ServiceFeeBreakdown
+{
+  rule: ServiceFeeRule
+  baseAmountCents: number
+  consumerFeeCents: number
+  artistFeeCents: number
+  consumerPayableCents: number
+  artistReceivableCents: number
+  platformFeeCents: number
+}
+
+export interface ServiceFeeEstimate
+{
+  basis: 'REFERENCE_ONLY'
+  unitPriceCents: number
+  priceUnit: string
+  quantity: number
+  breakdown: ServiceFeeBreakdown
+}
+
+export interface BookingInput
+{
   artistId: Id
   serviceId: Id
   consumerName: string
@@ -393,9 +422,11 @@ export interface BookingInput {
   notes: string
   contactConfirmed: boolean
   archiveConsent: boolean
+  demandSnapshot?: MakeupDemand
 }
 
-export interface Booking extends BookingInput {
+export interface Booking extends BookingInput
+{
   id: Id
   consumerId: Id
   publisherUserId: Id
@@ -403,6 +434,9 @@ export interface Booking extends BookingInput {
   serviceName: string
   referencePrice: number
   priceUnit: string
+  feeRule?: ServiceFeeRule
+  feeEstimate?: ServiceFeeEstimate | null
+  paymentStatus?: 'NOT_ENABLED'
   contactPhone: string
   status: BookingStatus
   statusReason?: string
@@ -488,3 +522,5 @@ export interface ReminderSettings {
   enabled: boolean
   templateId: string
 }
+
+export * from './availability.js'

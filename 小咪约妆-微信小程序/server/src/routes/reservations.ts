@@ -2,7 +2,7 @@ import { Router } from 'express'
 import { Types } from 'mongoose'
 import { z } from 'zod'
 import { BookingStatus } from '@makeup-tool/contracts'
-import { validateBooking, assertBookingTransition, getGenderBookingError, getServiceAreaError } from '@makeup-tool/validation'
+import { normalizeBookingInput, createBookingFeeSnapshot, assertBookingDemandContext, assertBookingTransition, getGenderBookingError, getServiceAreaError } from '@makeup-tool/validation'
 import { AppError, asyncHandler, routeParam, sendData } from '../lib/http.js'
 import { objectId, portalView } from '../lib/portal.js'
 import { parse } from '../lib/validation.js'
@@ -13,7 +13,7 @@ import { bookingNotifications } from '../services/notifications.js'
 import { occupySchedule, portalTransaction, releaseSchedule, scheduleTimes } from '../services/schedule.js'
 
 const router = Router(); router.use(requireUser, requireVerifiedWrite)
-const bookingSchema = z.object({ artistId: z.string().min(1), serviceId: z.string().min(1).max(80), consumerName: z.string().trim().min(1).max(40), startAt: z.string().datetime({ offset: true }), endAt: z.string().datetime({ offset: true }), people: z.number().int().min(1).max(100), location: z.string().trim().min(2).max(120), notes: z.string().trim().max(500), contactConfirmed: z.literal(true), archiveConsent: z.boolean() })
+const bookingSchema = z.object({ artistId: z.string().min(1), serviceId: z.string().min(1).max(80), consumerName: z.string().trim().min(1).max(40), startAt: z.string().datetime({ offset: true }), endAt: z.string().datetime({ offset: true }), people: z.number().int().min(1).max(100), location: z.string().trim().min(2).max(120), notes: z.string().trim().max(500), contactConfirmed: z.literal(true), archiveConsent: z.boolean(), demandSnapshot: z.unknown().optional() })
 router.get('/', asyncHandler(async (req, res) => {
   const scope = req.query.scope === 'artist' ? 'artist' : 'consumer'
   if (scope === 'artist' && req.auth!.role !== 'PUBLISHER') throw new AppError(403, 'PUBLISHER_REQUIRED', '请先开通化妆师工作台')
@@ -22,9 +22,15 @@ router.get('/', asyncHandler(async (req, res) => {
   sendData(res, items.map(portalView))
 }))
 router.post('/', asyncHandler(async (req, res) => {
-  const body = parse(bookingSchema, req.body)
-  const errors = validateBooking(body)
-  if (errors.length) throw new AppError(422, 'VALIDATION_ERROR', errors[0]!)
+  let body
+  try
+  {
+    body = normalizeBookingInput(parse(bookingSchema, req.body))
+  }
+  catch (error)
+  {
+    throw new AppError(422, 'VALIDATION_ERROR', error instanceof Error ? error.message : '预约参数不正确')
+  }
   objectId(body.artistId)
   const interval = scheduleTimes(body.startAt, body.endAt)
   const result = await portalTransaction(async (session) => {
@@ -44,6 +50,14 @@ router.post('/', asyncHandler(async (req, res) => {
     const config = await AppConfigModel.findOne({ key: 'main' }).session(session).lean()
     if (!config) throw new AppError(503, 'SERVICE_UNAVAILABLE', '服务地区尚未配置')
     const areaError = getServiceAreaError(profile.areaIds, config, false); if (areaError) throw new AppError(422, 'SERVICE_AREA_UNAVAILABLE', areaError)
+    try
+    {
+      assertBookingDemandContext(body.demandSnapshot, profile.areaIds, config)
+    }
+    catch (error)
+    {
+      throw new AppError(422, 'VALIDATION_ERROR', error instanceof Error ? error.message : '需求校区不正确')
+    }
     // Conditional writes serialize booking against concurrent account disable and profile withdrawal.
     const touchedUsers = await UserModel.updateMany({ _id: { $in: [profile.userId, req.auth!.subject] }, status: { $in: ['ACTIVE', 'NORMAL'] }, phoneVerifiedAt: { $exists: true } }, { $inc: { reservationRevision: 1 } }, { session })
     if (touchedUsers.modifiedCount !== 2) throw new AppError(403, 'ACCOUNT_DISABLED', '关联账号状态已变化，请重新选择')
@@ -51,7 +65,7 @@ router.post('/', asyncHandler(async (req, res) => {
     if (touchedProfile.modifiedCount !== 1) throw new AppError(409, 'CONTENT_NOT_PUBLIC', '化妆师主页已变化，请刷新')
     const _id = new Types.ObjectId()
     await occupySchedule(session, profile._id, _id, 'BOOKING', interval.slots)
-    const [booking] = await BookingModel.create([{ ...body, _id, artistId: profile._id, consumerId: req.auth!.subject, publisherUserId: profile.userId, artistName: profile.displayName, serviceName: service.name, referencePrice: service.referencePrice, priceUnit: service.priceUnit, contactPhone: consumer.phone, startAt: interval.startAt, endAt: interval.endAt, status: 'REQUESTED', requestExpiresAt: new Date(Math.min(Date.now() + 24 * 3600000, interval.startAt.getTime())) }], { session })
+    const [booking] = await BookingModel.create([{ ...body, ...createBookingFeeSnapshot(service, body.people), _id, artistId: profile._id, consumerId: req.auth!.subject, publisherUserId: profile.userId, artistName: profile.displayName, serviceName: service.name, referencePrice: service.referencePrice, priceUnit: service.priceUnit, contactPhone: consumer.phone, startAt: interval.startAt, endAt: interval.endAt, status: 'REQUESTED', requestExpiresAt: new Date(Math.min(Date.now() + 24 * 3600000, interval.startAt.getTime())) }], { session })
     if (!booking) throw new AppError(500, 'INTERNAL_ERROR', '预约保存失败')
     await bookingNotifications(booking.toObject(), 'REQUESTED', session)
     return booking.toObject()
@@ -81,6 +95,14 @@ router.patch('/:id', asyncHandler(async (req, res) => {
       const config = await AppConfigModel.findOne({ key: 'main' }).session(session).lean()
       if (!config) throw new AppError(503, 'SERVICE_UNAVAILABLE', '服务地区尚未配置')
       const areaError = getServiceAreaError(profile.areaIds, config, false); if (areaError) throw new AppError(422, 'SERVICE_AREA_UNAVAILABLE', areaError)
+      try
+      {
+        assertBookingDemandContext(booking.demandSnapshot, profile.areaIds, config)
+      }
+      catch (error)
+      {
+        throw new AppError(422, 'VALIDATION_ERROR', error instanceof Error ? error.message : '需求校区不正确')
+      }
       await UserModel.updateOne({ _id: consumer._id }, { $inc: { reservationRevision: 1 } }, { session })
       await ArtistProfileModel.updateOne({ _id: profile._id }, { $inc: { reservationRevision: 1 } }, { session })
     }

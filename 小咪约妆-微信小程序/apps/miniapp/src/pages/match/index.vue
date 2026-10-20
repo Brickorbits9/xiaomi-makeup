@@ -7,7 +7,11 @@ import { isRegistered } from '@/utils/authAccess'
 import PageIntro from '@/components/PageIntro.vue'
 import { computed, reactive, ref, watch } from 'vue'
 import { onLoad } from '@dcloudio/uni-app'
-import type { AssistantStatus, DemandParseResult, MakeupDemand, MatchFeedbackReason } from '@makeup-tool/contracts'
+import { buildMakeupSchedule, rankMakeupCandidates, rankMakeupScheduleCandidates, bookingCalendarDate, toBookingInstant } from '@makeup-tool/validation'
+import { bookingTime } from '@/components/bookingPresentation'
+import { captureAccountDraftSession, useAccountDraftReset } from '@/utils/accountDraft'
+import { saveConfirmedDemand, type DemandSelection } from '@/utils/demandHandoff'
+import type { AssistantStatus, DemandParseResult, MakeupDemand, MatchFeedbackReason, PublicAvailabilitySnapshot } from '@makeup-tool/contracts'
 import EmptyState from '@/components/EmptyState.vue'
 import MakeupToolButton from '@/components/MakeupToolButton.vue'
 import MakeupToolHeader from '@/components/MakeupToolHeader.vue'
@@ -15,7 +19,7 @@ import XiamiIcon from '@/components/XiamiIcon.vue'
 import CampusAreaPicker from '@/components/CampusAreaPicker.vue'
 import MatchCandidateCard from '@/components/MatchCandidateCard.vue'
 import GenderProfileNotice from '@/components/GenderProfileNotice.vue'
-import { getAssistantStatus } from '@/services/api'
+import { getAssistantStatus, runtimeConfig } from '@/services/api'
 import { useMakeupToolStore } from '@/stores/makeupTool'
 import { navigate } from '@/utils/navigation'
 
@@ -33,6 +37,11 @@ const parsing = ref(false)
 const parsed = ref<DemandParseResult>()
 const notice = ref('')
 const confirmed = ref(false)
+const availabilitySnapshot = ref<PublicAvailabilitySnapshot>()
+const checkingAvailability = ref(false)
+const availabilityError = ref('')
+let requestRevision = 0
+let parseRevision = 0
 const sessionId = ref(newSessionId())
 const feedbackSelections = ref<Record<string, 'suitable' | 'not_suitable'>>({})
 const contactSelections = ref<Record<string, boolean>>({})
@@ -47,9 +56,38 @@ const validationNotice = computed(() => {
   if (!store.config.sceneTags.includes(demand.scene)) return '请确认服务场景'
   if (!Number.isInteger(demand.people) || demand.people < 1 || demand.people > 100) return '人数请填写 1—100 的整数'
   if (demand.budgetPerPerson !== undefined && (!Number.isFinite(demand.budgetPerPerson) || demand.budgetPerPerson < 0 || demand.budgetPerPerson > 100000)) return '每人预算请填写 0—100000 元，或留空'
+  if (demand.date)
+  {
+    try
+    {
+      const date = toBookingInstant(demand.date, '00:00')
+      const today = bookingCalendarDate(new Date().toISOString())
+      if (demand.date < today || Date.parse(date) > Date.now() + 180 * 86400000) return '日期请选择今天至未来 180 天以内'
+    }
+    catch { return '请选择有效的日期' }
+  }
+  if (demand.finishTime && !/^([01]\d|2[0-3]):[0-5]\d$/.test(demand.finishTime)) return '请选择有效的最晚完成时间'
   return ''
 })
-const candidates = computed(() => confirmed.value && !validationNotice.value ? store.matchCandidates(demand) : [])
+const rawCandidates = computed(() => confirmed.value && !validationNotice.value ? store.matchCandidates(demand.people > 1 ? { ...demand, people: 1 } : demand) : [])
+const scheduleCandidates = computed(() => confirmed.value && !validationNotice.value ? rankMakeupScheduleCandidates(demand, { config: store.config, artists: store.publicArtists, works: store.publicWorks }, store.account?.personalProfile?.gender) : [])
+const scheduleCatalog = computed(() => ({ config: store.config, artists: store.publicArtists.filter((artist) => scheduleCandidates.value.some((candidate) => candidate.artistId === artist.id)), works: store.publicWorks }))
+const schedule = computed(() => confirmed.value ? buildMakeupSchedule(demand, scheduleCatalog.value, availabilitySnapshot.value, { windowStartTime: '06:00', bufferMinutes: 15 }, store.account?.personalProfile?.gender) : undefined)
+const candidates = computed(() => rawCandidates.value.flatMap((candidate) =>
+{
+  if (!availabilitySnapshot.value || !demand.date || !demand.finishTime) return [candidate]
+  const artist = store.getPublicArtist(candidate.artistId)
+  if (!artist) return []
+  const candidateDemand = demand.people > 1 ? { ...demand, people: 1 } : demand
+  const result = buildMakeupSchedule(candidateDemand, { config: store.config, artists: [artist], works: store.publicWorks }, availabilitySnapshot.value, { windowStartTime: '06:00', bufferMinutes: 15 }, store.account?.personalProfile?.gender)
+  if (result.status === 'no_solution') return []
+  const assignment = result.status === 'draft' ? result.assignments[0] : undefined
+  const selectedService = assignment ? artist.services.find((service) => service.id === assignment.serviceId) : undefined
+  if (!selectedService || selectedService.id === candidate.serviceId) return [candidate]
+  const actualCandidate = rankMakeupCandidates(candidateDemand, { config: store.config, artists: [artist], works: store.publicWorks }, store.matchFeedback, store.account?.personalProfile?.gender, { serviceId: selectedService.id })[0]
+  if (!actualCandidate) return []
+  return [{ ...actualCandidate, confirmations: [...actualCandidate.confirmations, '已切换为时间窗口内可安排的服务项目，内容与费用需重新确认'] }]
+}))
 const candidateRows = computed(() => candidates.value.flatMap((candidate) => {
   const artist = store.getPublicArtist(candidate.artistId)
   if (!artist) return []
@@ -59,10 +97,42 @@ const candidateRows = computed(() => candidates.value.flatMap((candidate) => {
 }))
 const summary = computed(() => store.matchFeedbackSummary)
 
-function emptyDemand(): MakeupDemand { return { areaId: '', scene: '', style: '', people: 1, notes: '' } }
+function emptyDemand(): MakeupDemand { return { areaId: store.activeAreaId, scene: '', style: '', people: 1, notes: '' } }
 function newSessionId() { return `match-${Date.now()}-${Math.random().toString(36).slice(2, 8)}` }
-onLoad((query) => { if (typeof query?.style === 'string') text.value = query.style.slice(0, 60); void loadAssistantStatus() })
-watch(demand, () => { feedbackSelections.value = {}; contactSelections.value = {} })
+useAccountDraftReset(() => store.account, () =>
+{
+  requestRevision++
+  parseRevision++
+  Object.assign(demand, emptyDemand(), { date: undefined, finishTime: undefined, budgetPerPerson: undefined, needsHair: undefined, onSite: undefined })
+  text.value = ''
+  parsed.value = undefined
+  confirmed.value = false
+  showDemand.value = false
+  parsing.value = false
+  checkingAvailability.value = false
+  availabilitySnapshot.value = undefined
+  availabilityError.value = ''
+  feedbackSelections.value = {}
+  contactSelections.value = {}
+})
+onLoad((query) =>
+{
+  if (typeof query?.style === 'string' && store.config.styleTags.includes(query.style)) demand.style = query.style
+  if (typeof query?.scene === 'string' && store.config.sceneTags.includes(query.scene)) demand.scene = query.scene
+  if (demand.style || demand.scene) showDemand.value = true
+  void loadAssistantStatus()
+})
+watch(demand, () =>
+{
+  if (confirmed.value) showDemand.value = true
+  confirmed.value = false
+  feedbackSelections.value = {}
+  contactSelections.value = {}
+  requestRevision++
+  availabilitySnapshot.value = undefined
+  availabilityError.value = ''
+  checkingAvailability.value = false
+}, { flush: 'sync' })
 async function loadAssistantStatus() {
   statusLoading.value = true
   statusError.value = false
@@ -74,6 +144,8 @@ function toggleAi() { if (status.value.configured && !parsing.value) useAi.value
 async function parse() {
   if (parsing.value) return
   if (!text.value.trim()) { uni.showToast({ title: '请先写下你的妆造需求', icon: 'none' }); return }
+  const isCurrent = captureAccountDraftSession(store)
+  const revision = ++parseRevision
   parsing.value = true
   showDemand.value = true
   notice.value = ''
@@ -83,14 +155,16 @@ async function parse() {
   contactSelections.value = {}
   try {
     const result = await store.parseMatchDemand(text.value.trim(), useAi.value && status.value.configured)
+    if (!isCurrent() || revision !== parseRevision) return
     Object.assign(demand, emptyDemand(), { budgetPerPerson: undefined, date: undefined, finishTime: undefined, needsHair: undefined, onSite: undefined }, result.demand)
     parsed.value = result
     notice.value = result.notice || ''
   } catch (error) {
+    if (!isCurrent() || revision !== parseRevision) return
     Object.assign(demand, emptyDemand(), { budgetPerPerson: undefined, date: undefined, finishTime: undefined, needsHair: undefined, onSite: undefined, notes: text.value.trim() })
     parsed.value = { demand: { ...demand }, source: 'rules', questions: [] }
     notice.value = `${error instanceof Error ? error.message : '需求暂时未能自动整理'}。可以直接填写下方需求卡。`
-  } finally { parsing.value = false }
+  } finally { if (isCurrent() && revision === parseRevision) parsing.value = false }
 }
 function setNumber(field: 'budgetPerPerson' | 'people', event: unknown) {
   const raw = String((event as { detail: { value: string } }).detail.value).trim()
@@ -105,6 +179,30 @@ function confirmDemand() {
   contactSelections.value = {}
   confirmed.value = true
   showDemand.value = false
+  void refreshAvailability()
+}
+async function refreshAvailability()
+{
+  const revision = ++requestRevision
+  availabilitySnapshot.value = undefined
+  availabilityError.value = ''
+  if (!confirmed.value || !demand.date || !demand.finishTime || !scheduleCandidates.value.length) return
+  const isCurrent = captureAccountDraftSession(store)
+  checkingAvailability.value = true
+  const artistIds = scheduleCandidates.value.map((candidate) => candidate.artistId)
+  try
+  {
+    const snapshot = await store.getPublicAvailabilitySnapshot(artistIds, demand.date)
+    if (isCurrent() && revision === requestRevision) availabilitySnapshot.value = snapshot
+  }
+  catch (cause)
+  {
+    if (isCurrent() && revision === requestRevision) availabilityError.value = cause instanceof Error ? cause.message : '档期暂未查证，请联系化妆师核对'
+  }
+  finally
+  {
+    if (isCurrent() && revision === requestRevision) checkingAvailability.value = false
+  }
 }
 function feedback(artistId: string, kind: 'suitable' | 'not_suitable' | 'contact_intent', reason?: MatchFeedbackReason) {
   store.recordMatchFeedback(sessionId.value, { ...demand }, artistId, kind, reason)
@@ -116,7 +214,17 @@ function unsuitable(artistId: string) {
   uni.showActionSheet({ itemList: reasons.map((reason) => reason.label), success: ({ tapIndex }) => { const reason = reasons[tapIndex]; if (reason) feedback(artistId, 'not_suitable', reason.value) } })
 }
 function goDiscover() { uni.switchTab({ url: '/pages/works/index' }) }
-function contact(artistId: string) { feedback(artistId, 'contact_intent'); navigate('/pages/artist/index', { id: artistId }) }
+function openArtist(artistId: string, serviceId: string, assignment?: DemandSelection)
+{
+  if (!confirmed.value || validationNotice.value) return
+  const demandToken = saveConfirmedDemand({ ...demand }, assignment || { artistId, serviceId }, { id: store.account?.id || '', role: store.account?.role || '', generation: store.getSessionGeneration() })
+  navigate('/pages/artist/index', { id: artistId, serviceId, demandToken })
+}
+function contact(artistId: string, serviceId: string)
+{
+  feedback(artistId, 'contact_intent')
+  openArtist(artistId, serviceId)
+}
 function clearFeedback() {
   uni.showModal({ title: '清除本地匹配反馈', content: '清除当前设备保存的反馈与同类偏好，下次匹配将使用公开资料和当前需求。', confirmText: '清除', confirmColor: '#AA566F', success: ({ confirm }) => { if (confirm) { store.clearMatchFeedback(); feedbackSelections.value = {}; contactSelections.value = {}; uni.showToast({ title: '本地反馈已清除', icon: 'none' }) } } })
 }
@@ -140,13 +248,13 @@ function clearFeedback() {
       <view v-if="parsed?.questions.length" class="parse-questions"><text>整理时发现以下内容需要核对：</text><text v-for="question in parsed.questions" :key="question">· {{ question }}</text></view>
     </view>
 
-    <button v-if="!showDemand && !confirmed" class="manual-entry" @tap="registeredUiAction(() => { showDemand = true })">直接填写需求卡 <XiamiIcon name="arrow-right" :size="16"/></button><view v-if="confirmed && !showDemand" class="demand-summary surface"><view><text>{{ store.areaName(demand.areaId) }} · {{ demand.scene }}</text><text>{{ demand.style || '不限风格' }} · {{ demand.people }} 人 · {{ demand.budgetPerPerson === undefined ? '预算未定' : `每人 ¥${demand.budgetPerPerson}` }}</text></view><button @tap="registeredUiAction(() => { showDemand = true })">修改需求 <XiamiIcon name="edit" :size="16"/></button></view><view v-if="showDemand" class="demand-card">
+    <button v-if="!showDemand && !confirmed" class="manual-entry" @tap="registeredUiAction(() => { showDemand = true })">直接填写需求卡 <XiamiIcon name="arrow-right" :size="16"/></button><view v-if="confirmed && !showDemand" class="demand-summary surface"><view><text>{{ store.areaName(demand.areaId) }} · {{ demand.scene }}</text><text>{{ demand.style || '不限风格' }} · {{ demand.people }} 人 · {{ demand.budgetPerPerson === undefined ? '预算未定' : `每人服务基价 ¥${demand.budgetPerPerson}` }}</text></view><button @tap="registeredUiAction(() => { showDemand = true })">修改需求 <XiamiIcon name="edit" :size="16"/></button></view><view v-if="showDemand" class="demand-card">
       <view class="card-heading"><text>核对需求卡</text><text>地区和场景必选；其余可按实际补充</text></view>
       <view class="field-pair"><view><text class="field-label">服务地区 *</text><CampusAreaPicker :areas="store.config.areas" :model-value="demand.areaId" :disabled="parsing" @select="registeredUiAction((id) => { demand.areaId = id }, $event)" /></view><view><text class="field-label">服务场景 *</text><RegisteredInputGuard kind="picker"><picker :disabled="!isRegistered() || (parsing)" :range="scenes" :value="Math.max(0, scenes.indexOf(demand.scene))" @change="registeredUiAction(() => { demand.scene = Number($event.detail.value) === 0 ? '' : scenes[Number($event.detail.value)] || '' })"><view class="input picker-value">{{ demand.scene || '请选择场景' }}<XiamiIcon name="chevron-down" :size="16"/></view></picker></RegisteredInputGuard></view></view>
       <text class="field-label">妆容风格</text><RegisteredInputGuard kind="picker"><picker :disabled="!isRegistered() || (parsing)" :range="styles" :value="Math.max(0, styles.indexOf(demand.style))" @change="registeredUiAction(() => { demand.style = Number($event.detail.value) === 0 ? '' : styles[Number($event.detail.value)] || '' })"><view class="input picker-value">{{ demand.style || '不限风格' }}<XiamiIcon name="chevron-down" :size="16"/></view></picker></RegisteredInputGuard>
-      <view class="field-pair"><view><text class="field-label">每人预算（元，可选）</text><RegisteredInputGuard kind="input"><input :disabled="!isRegistered() || (parsing)" :value="demand.budgetPerPerson ?? ''" aria-label="每人预算，元" class="input" type="digit" placeholder="预算未定" @input="registeredUiAction(() => { setNumber('budgetPerPerson', $event) })"/></RegisteredInputGuard></view><view><text class="field-label">服务人数 *</text><RegisteredInputGuard kind="input"><input :disabled="!isRegistered() || (parsing)" :value="demand.people || ''" aria-label="服务人数" class="input" type="number" placeholder="请填写人数" @input="registeredUiAction(() => { setNumber('people', $event) })"/></RegisteredInputGuard></view></view>
-      <text class="default-note">人数默认 1 人，请按实际需求核对。不同计费单位的费用需另行确认。</text>
-      <button class="details-toggle" @tap="registeredUiAction(() => { showDetails = !showDetails })"><text>日期、发型与上门</text><XiamiIcon :name="showDetails ? 'close' : 'chevron-down'" :size="16"/></button><text v-if="!showDetails" class="detail-summary">{{ [demand.date, demand.finishTime ? `完成时间 ${demand.finishTime}` : '', demand.needsHair === true ? '需要发型' : demand.needsHair === false ? '只需妆面' : '', demand.onSite === true ? '需要上门' : demand.onSite === false ? '无需上门' : '', demand.notes ? '含补充需求' : ''].filter(Boolean).join(' · ') || '可按实际需要补充' }}</text><view v-if="showDetails" class="demand-details"><view class="field-pair"><view><view class="optional-heading"><text class="field-label">日期（可选）</text><button v-if="demand.date" aria-label="清除日期" @tap="registeredUiAction(() => { demand.date = undefined })">清除</button></view><RegisteredInputGuard kind="picker"><picker :disabled="!isRegistered() || (parsing)" mode="date" :value="demand.date || ''" @change="registeredUiAction(() => { demand.date = $event.detail.value })"><view class="input picker-value">{{ demand.date || '日期未定' }}<XiamiIcon name="chevron-down" :size="16"/></view></picker></RegisteredInputGuard></view><view><view class="optional-heading"><text class="field-label">完成时间（可选）</text><button v-if="demand.finishTime" aria-label="清除完成时间" @tap="registeredUiAction(() => { demand.finishTime = undefined })">清除</button></view><RegisteredInputGuard kind="picker"><picker :disabled="!isRegistered() || (parsing)" mode="time" :value="demand.finishTime || ''" @change="registeredUiAction(() => { demand.finishTime = $event.detail.value })"><view class="input picker-value">{{ demand.finishTime || '时间未定' }}<XiamiIcon name="chevron-down" :size="16"/></view></picker></RegisteredInputGuard></view></view>
+      <view class="field-pair"><view><text class="field-label">每人服务基价预算（元）</text><RegisteredInputGuard kind="input"><input :disabled="!isRegistered() || (parsing)" :value="demand.budgetPerPerson ?? ''" aria-label="每人预算，元" class="input" type="digit" placeholder="预算未定" @input="registeredUiAction(() => { setNumber('budgetPerPerson', $event) })"/></RegisteredInputGuard></view><view><text class="field-label">服务人数 *</text><RegisteredInputGuard kind="input"><input :disabled="!isRegistered() || (parsing)" :value="demand.people || ''" aria-label="服务人数" class="input" type="number" placeholder="请填写人数" @input="registeredUiAction(() => { setNumber('people', $event) })"/></RegisteredInputGuard></view></view>
+      <text class="default-note">人数默认 1 人，请按实际核对。预算为服务基价，不含消费者 5% 服务费；化妆师侧另按基价计提 5%。</text>
+      <button class="details-toggle" @tap="registeredUiAction(() => { showDetails = !showDetails })"><text>日期、发型与上门</text><XiamiIcon :name="showDetails ? 'close' : 'chevron-down'" :size="16"/></button><text v-if="!showDetails" class="detail-summary">{{ [demand.date, demand.finishTime ? `完成时间 ${demand.finishTime}` : '', demand.needsHair === true ? '需要发型' : demand.needsHair === false ? '只需妆面' : '', demand.onSite === true ? '需要上门' : demand.onSite === false ? '无需上门' : '', demand.notes ? '含补充需求' : ''].filter(Boolean).join(' · ') || '可按实际需要补充' }}</text><view v-if="showDetails" class="demand-details"><view class="field-pair"><view><view class="optional-heading"><text class="field-label">日期（可选）</text><button v-if="demand.date" aria-label="清除日期" @tap="registeredUiAction(() => { demand.date = undefined })">清除</button></view><RegisteredInputGuard kind="picker"><picker :disabled="!isRegistered() || (parsing)" mode="date" :value="demand.date || ''" @change="registeredUiAction(() => { demand.date = $event.detail.value })"><view class="input picker-value">{{ demand.date || '日期未定' }}<XiamiIcon name="chevron-down" :size="16"/></view></picker></RegisteredInputGuard></view><view><view class="optional-heading"><text class="field-label">最晚完成时间（可选）</text><button v-if="demand.finishTime" aria-label="清除完成时间" @tap="registeredUiAction(() => { demand.finishTime = undefined })">清除</button></view><RegisteredInputGuard kind="picker"><picker :disabled="!isRegistered() || (parsing)" mode="time" :value="demand.finishTime || ''" @change="registeredUiAction(() => { demand.finishTime = $event.detail.value })"><view class="input picker-value">{{ demand.finishTime || '时间未定' }}<XiamiIcon name="chevron-down" :size="16"/></view></picker></RegisteredInputGuard></view></view>
       <view class="field-pair"><view><text class="field-label">发型需求</text><RegisteredInputGuard kind="picker"><picker :disabled="!isRegistered() || (parsing)" :range="hairOptions" :value="demand.needsHair === true ? 1 : demand.needsHair === false ? 2 : 0" @change="registeredUiAction(() => { setTriState('needsHair', $event) })"><view class="input picker-value">{{ hairOptions[demand.needsHair === true ? 1 : demand.needsHair === false ? 2 : 0] }}<XiamiIcon name="chevron-down" :size="16"/></view></picker></RegisteredInputGuard></view><view><text class="field-label">上门需求</text><RegisteredInputGuard kind="picker"><picker :disabled="!isRegistered() || (parsing)" :range="onSiteOptions" :value="demand.onSite === true ? 1 : demand.onSite === false ? 2 : 0" @change="registeredUiAction(() => { setTriState('onSite', $event) })"><view class="input picker-value">{{ onSiteOptions[demand.onSite === true ? 1 : demand.onSite === false ? 2 : 0] }}<XiamiIcon name="chevron-down" :size="16"/></view></picker></RegisteredInputGuard></view></view>
       <text class="field-label">补充需求（可选）</text><RegisteredInputGuard kind="textarea"><textarea v-model="demand.notes" :disabled="!isRegistered() || (parsing)" aria-label="补充需求" class="textarea demand-notes" maxlength="500" placeholder="例如：集合地点、妆容偏好和特殊服务要求"/></RegisteredInputGuard></view>
       <text v-if="validationNotice" class="validation-note">{{ validationNotice }}</text>
@@ -155,12 +263,13 @@ function clearFeedback() {
 
     <view v-if="confirmed" class="matches">
       <view class="section-heading"><text class="section-heading__title">匹配方案</text><text class="muted">{{ candidateRows.length }} 个</text></view>
-      <text class="matches-note">根据公开资料与本设备同类反馈匹配。费用为参考；时间、档期和待确认项目请联系核实。</text>
+      <text class="matches-note">结合公开服务资料与已确认需求整理。公开档期只反映已登记日程，未锁定时段，仍需化妆师确认接单。</text>
+      <view class="schedule-draft" role="status"><view class="card-heading"><text>{{ demand.people > 1 ? '多人协作草案' : '时间安排草案' }}</text><text v-if="runtimeConfig.isDemo">本机模拟日程</text></view><BrandLoading v-if="checkingAvailability" variant="inline" label="正在核对已登记日程" /><text v-else-if="availabilityError" class="validation-note">{{ availabilityError }}</text><text v-else>{{ schedule?.message }}</text><view v-if="schedule?.status === 'draft'" class="draft-assignments"><view v-for="(assignment, index) in schedule.assignments" :key="`${assignment.artistId}-${assignment.startAt}`"><text>{{ index + 1 }}. {{ store.getPublicArtist(assignment.artistId)?.displayName }} · {{ assignment.people }} 人</text><text>{{ bookingTime(assignment.startAt, assignment.endAt) }}</text><button @tap="registeredUiAction(() => { openArtist(assignment.artistId, assignment.serviceId, assignment) })">携带此安排去确认 <XiamiIcon name="arrow-right" :size="16" /></button></view></view><text v-for="item in schedule?.assumptions || []" :key="item" class="draft-note">{{ item }}</text><text v-if="schedule?.unassignedPeople" class="draft-note">还有 {{ schedule.unassignedPeople }} 人需要另行安排。</text><button v-if="demand.date && demand.finishTime && !checkingAvailability" class="draft-refresh" @tap="registeredUiAction(refreshAvailability, $event)">重新核对档期</button><button v-if="!demand.date || !demand.finishTime" class="draft-refresh" @tap="registeredUiAction(() => { showDemand = true; showDetails = true })">补充日期与最晚完成时间</button></view>
       <BrandLoading v-if="store.loading" label="正在准备公开资料" />
       <EmptyState v-else-if="store.loadError" title="公开资料暂未加载" :description="store.loadError" action="重新加载" @action="registeredUiAction(store.loadPublicCatalog, $event)"/>
       <EmptyState v-else-if="validationNotice" title="需求尚未确认完整" :description="validationNotice"/>
-      <EmptyState v-else-if="!candidateRows.length" title="暂时没有合适方案" description="试试调整条件，或去发现页看看。" action="去发现" @action="registeredUiAction(goDiscover, $event)"/>
-      <view v-else class="candidate-list"><MatchCandidateCard v-for="row in candidateRows" :key="`${row.artist.id}-${row.candidate.serviceId}-${row.work?.id || 'no-work'}`" :candidate="row.candidate" :artist="row.artist" :service="row.service" :work="row.work" :area-name="store.areaName(demand.areaId)" :suitability="feedbackSelections[row.artist.id]" :contact-intent="contactSelections[row.artist.id]" @suitable="registeredUiAction(() => { feedback(row.artist.id, 'suitable') })" @unsuitable="registeredUiAction(() => { unsuitable(row.artist.id) })" @contact="registeredUiAction(() => { contact(row.artist.id) })" @artist="registeredUiAction(() => { navigate('/pages/artist/index', { id: row.artist.id }) })" @work="registeredUiAction(() => { row.work && navigate('/pages/works/detail', { id: row.work.id }) })"/></view>
+      <EmptyState v-else-if="!candidateRows.length" title="暂时没有合适方案" description="可修改预算、服务地区或最晚完成时间后重新匹配，也可查看作品并联系化妆师商量。" action="修改需求" @action="registeredUiAction(() => { showDemand = true })"/>
+      <view v-else class="candidate-list"><MatchCandidateCard v-for="row in candidateRows" :key="`${row.artist.id}-${row.candidate.serviceId}-${row.work?.id || 'no-work'}`" :candidate="row.candidate" :artist="row.artist" :service="row.service" :work="row.work" :area-name="store.areaName(demand.areaId)" :suitability="feedbackSelections[row.artist.id]" :contact-intent="contactSelections[row.artist.id]" @suitable="registeredUiAction(() => { feedback(row.artist.id, 'suitable') })" @unsuitable="registeredUiAction(() => { unsuitable(row.artist.id) })" @contact="registeredUiAction(() => { contact(row.artist.id, row.candidate.serviceId) })" @artist="registeredUiAction(() => { openArtist(row.artist.id, row.candidate.serviceId) })" @work="registeredUiAction(() => { row.work && navigate('/pages/works/detail', { id: row.work.id }) })"/></view>
     </view>
 
     <button class="feedback-toggle" @tap="registeredUiAction(() => { showFeedback = !showFeedback })"><text>本机匹配反馈</text><XiamiIcon :name="showFeedback ? 'close' : 'chevron-down'" :size="16"/></button><view v-if="showFeedback" class="feedback-summary surface"><view class="card-heading"><text>本机匹配反馈</text><text>仅为本地使用记录；不代表全站经营数据</text></view><view class="feedback-summary__numbers"><view><text>{{ summary.sessions }}</text><text>反馈会话</text></view><view><text>{{ summary.suitable }}</text><text>合适</text></view><view><text>{{ summary.unsuitable }}</text><text>不合适</text></view><view><text>{{ summary.contactIntent }}</text><text>联系意向</text></view></view><button @tap="registeredUiAction(clearFeedback, $event)">清除本地匹配反馈</button></view>
@@ -168,6 +277,13 @@ function clearFeedback() {
 </template>
 
 <style scoped lang="scss">
+.schedule-draft { margin: 20rpx 0; padding: 24rpx 0; border-top: 1rpx solid var(--makeup-border); border-bottom: 1rpx solid var(--makeup-border); color: var(--makeup-secondary); font-size: 14px; line-height: 1.65; }
+.draft-assignments > view { margin-top: 16rpx; padding: 18rpx; background: var(--makeup-soft); }
+.draft-assignments text { display: block; }
+.draft-assignments text:first-child { color: var(--makeup-text); font-weight: 700; }
+.draft-assignments button, .draft-refresh { min-height: 44px; margin: 8rpx 0 0; padding: 8rpx 0; display: flex; align-items: center; gap: 8rpx; background: transparent; color: var(--makeup-primary); font-size: 14px; text-align: left; }
+.draft-note { display: block; margin-top: 8rpx; font-size: 12px; }
+
 .gender-match-note { display: block; margin: 22rpx 0; color: var(--makeup-secondary); font-size: 13px; line-height: 1.6; }
 .match-page { padding-bottom: calc(64rpx + var(--makeup-safe-bottom)); }
 .intro { margin: 16rpx 0 24rpx; display: flex; flex-direction: column; gap: 8rpx; color: var(--makeup-secondary); font-size: 13px; }

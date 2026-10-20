@@ -1,4 +1,5 @@
 import type {
+  PublicAvailabilitySnapshot,
   ApiEnvelope,
   ApiFailure,
   ApiResult,
@@ -67,7 +68,7 @@ function withDeadline<T>(work: Promise<T>, milliseconds: number, message: string
     work.then((value) => { clearTimeout(timer); resolve(value) }, (error) => { clearTimeout(timer); reject(error) })
   })
 }
-const cloudReadActions = new Set(['auth:me', 'public:getCatalog', 'public:getCampaigns', 'publisher:getProfile', 'publisher:listWorks', 'booking:list', 'calendar:list', 'customer:list', 'notification:list', 'notification:settings', 'operations:accounts', 'operations:campaigns', 'admin:list', 'assistant:status', 'auth:resolveImages', 'favorites:list', 'analytics:summary'])
+const cloudReadActions = new Set(['auth:me', 'public:getCatalog', 'public:getCampaigns', 'publisher:getProfile', 'publisher:listWorks', 'booking:list', 'calendar:list', 'calendar:publicList', 'customer:list', 'notification:list', 'notification:settings', 'operations:accounts', 'operations:campaigns', 'admin:list', 'assistant:status', 'auth:resolveImages', 'favorites:list', 'analytics:summary'])
 export async function callCloud<T>(name: string, action: string, payload: unknown, options: { fresh?: boolean } = {}): Promise<T> {
   if (!runtimeConfig.isCloud) throw new Error('当前未启用 CloudBase 数据模式')
   if (!cloudEnvId) throw new Error('请先配置 CloudBase 环境 ID')
@@ -214,6 +215,11 @@ export async function listBookings(scope: 'consumer' | 'artist'): Promise<Bookin
 export async function sendBooking(input: BookingInput): Promise<Booking> { return runtimeConfig.isCloud ? callCloud('booking', 'create', input) : requestApi('/reservations', { method: 'POST', data: input }) }
 export async function changeBooking(id: string, status: BookingStatus, reason: string): Promise<Booking> { return runtimeConfig.isCloud ? callCloud('booking', 'update', { id, status, reason }) : requestApi(`/reservations/${encodeURIComponent(id)}`, { method: 'PATCH', data: { status, reason } }) }
 export async function listAvailability(artistId?: string): Promise<AvailabilityBlock[]> { return runtimeConfig.isCloud ? callCloud('calendar', 'list', { ...(artistId ? { artistId } : {}) }) : requestApi(`/calendar/availability${artistId ? `?artistId=${encodeURIComponent(artistId)}` : ''}`, { authenticated: !artistId }) }
+export async function getPublicAvailability(artistIds: string[], date: string): Promise<PublicAvailabilitySnapshot>
+{
+  if (runtimeConfig.isCloud) return callCloud('calendar', 'publicList', { artistIds, date })
+  return requestApi(`/calendar/public-availability?artistIds=${encodeURIComponent(artistIds.join(','))}&date=${encodeURIComponent(date)}`, { authenticated: false })
+}
 export async function sendAvailability(input: AvailabilityInput): Promise<AvailabilityBlock> { return runtimeConfig.isCloud ? callCloud('calendar', 'create', input) : requestApi('/calendar/availability', { method: 'POST', data: input }) }
 export async function removeAvailability(id: string): Promise<unknown> { return runtimeConfig.isCloud ? callCloud('calendar', 'delete', { id }) : requestApi(`/calendar/availability/${encodeURIComponent(id)}`, { method: 'DELETE' }) }
 export async function listClients(): Promise<ClientRecord[]> { return runtimeConfig.isCloud ? callCloud('customer', 'list', {}) : requestApi('/customers') }

@@ -21,7 +21,7 @@ assert(base.protocol === 'http:', 'Use the supplied local HTTP demo preview.')
 const engine = arg('--browser') || (existsSync('/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge') ? 'edge' : 'chromium')
 assert(['edge', 'chromium', 'webkit', 'firefox'].includes(engine), 'Supported browsers: edge/chromium/webkit/firefox')
 const output = resolve(root, arg('--out') || `docs/web/browser-smoke-${engine}`)
-assert(output.startsWith(root + sep), 'Test output must remain within the web delivery directory.')
+assert(output.startsWith(resolve(root, '..') + sep), 'Test output must remain within the unified Git delivery directory.')
 await mkdir(output, { recursive: true })
 const require = createRequire(import.meta.url)
 let playwright
@@ -34,7 +34,7 @@ catch {
 const launchOptions = { headless: true }
 if (engine === 'edge') launchOptions.executablePath = '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge'
 const browser = await playwright[engine === 'edge' ? 'chromium' : engine].launch(launchOptions)
-const results = { mode: 'local-demo-only', browser: engine, startedAt: new Date().toISOString(), tests: [], diagnostics: [], limitation: 'Does not validate cloud authentication, real SMS, cloud permission enforcement, actual WeChat communication, camera hardware or public deployment.' }
+const results = { mode: 'local-demo-only', browser: engine, executionDate: new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date()), startedAt: new Date().toISOString(), tests: [], diagnostics: [], limitation: 'Does not validate cloud authentication, real SMS, cloud permission enforcement, actual WeChat communication, camera hardware or public deployment.' }
 const route = path => `${base.href.replace(/\/$/, '')}/#${path}`
 const dateInShanghai = deltaDays => { const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date(Date.now() + deltaDays * 86400000)); return ['year', 'month', 'day'].map(type => parts.find(part => part.type === type).value).join('-') }
 const observe = page => {
@@ -88,12 +88,12 @@ try {
       const context = await browser.newContext({ viewport: { width, height }, locale: 'zh-CN', timezoneId: 'Asia/Shanghai', acceptDownloads: true })
       const page = await context.newPage(); observe(page)
       try {
-        await navigate(page, '/pages/home/index', '小咪约妆')
+        await navigate(page, '/pages/home/index', '这次妆造，先说需求')
         await bodyContains(page, '中山大学（珠海校区）')
         await screenshot(page, `${width}-01-home.png`)
         await visibleTextClick(page, '校园约妆与透明化妆间计划')
         await bodyContains(page, '筹备中'); await screenshot(page, `${width}-01b-campus.png`)
-        await navigate(page, '/pages/home/index', '小咪约妆')
+        await navigate(page, '/pages/home/index', '这次妆造，先说需求')
         await page.locator('.home-action').first().click()
         await bodyContains(page, '必须先注册才能使用')
         await screenshot(page, `${width}-02-guest-gate.png`)

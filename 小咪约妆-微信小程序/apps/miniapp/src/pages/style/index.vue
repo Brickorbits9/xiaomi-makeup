@@ -251,7 +251,13 @@ function discover(item: MakeupStyleRecommendation, viewMode: 'works' | 'artists'
   clearSession(); switchTab('/pages/works/index')
 }
 function openReference(id: string) { clearSession(); navigate('/pages/works/detail', { id }) }
-function openDemand(style: string) { clearSession(); navigate('/pages/match/index', { style }) }
+function openDemand(style: string)
+{
+  const selectedStyle = store.config.styleTags.includes(style) ? style : ''
+  const selectedScene = store.config.sceneTags.includes(scene.value) ? scene.value : ''
+  clearSession()
+  navigate('/pages/match/index', { style: selectedStyle, scene: selectedScene })
+}
 function editPreference() { step.value = 2; result.value = undefined; message.value = ''; uni.pageScrollTo({ scrollTop: 0, duration: 0 }) }
 function toggleDetails(id: string) { expanded.value = expanded.value.includes(id) ? expanded.value.filter((value) => value !== id) : [...expanded.value, id] }
 </script>
@@ -314,10 +320,10 @@ function toggleDetails(id: string) { expanded.value = expanded.value.includes(id
         <view class="plan-tags"><text v-for="word in item.keywords" :key="word">{{ word }}</text></view>
         <button class="disclosure" :aria-expanded="expanded.includes(item.styleId)" @tap="registeredUiAction(() => { toggleDetails(item.styleId) })"><text>妆面怎么搭</text><XiamiIcon :name="expanded.includes(item.styleId) ? 'chevron-down' : 'chevron-right'" :size="18" /></button>
         <view v-if="expanded.includes(item.styleId)" class="plan-tips"><text v-for="(tip, tipIndex) in item.tips" :key="tip"><text class="tip-number">{{ tipIndex + 1 }}</text>{{ tip }}</text></view>
-        <view class="plan-actions"><MakeupToolButton :variant="index === 0 ? 'primary' : 'secondary'" @tap="registeredUiAction(() => { discover(item, 'works') })">看同类作品<XiamiIcon name="arrow-right" :tone="index === 0 ? 'white' : 'primary'" :size="18" /></MakeupToolButton><button class="text-action" @tap="registeredUiAction(() => { discover(item, 'artists') })">找化妆师<XiamiIcon name="chevron-right" :size="16" /></button></view>
+        <view class="plan-actions"><MakeupToolButton :variant="index === 0 ? 'primary' : 'secondary'" @tap="registeredUiAction(() => { discover(item, 'works') })">看同类作品<XiamiIcon name="arrow-right" :tone="index === 0 ? 'white' : 'primary'" :size="18" /></MakeupToolButton><button class="text-action" @tap="registeredUiAction(() => { discover(item, 'artists') })">找化妆师<XiamiIcon name="chevron-right" :size="16" /></button></view><MakeupToolButton variant="secondary" @tap="registeredUiAction(() => { openDemand(item.catalogStyle) })">用此风格整理需求</MakeupToolButton>
       </view>
       <view v-if="!result.recommendations.length" class="empty-plan"><XiamiIcon name="edit" :size="32" /><text>暂未找到符合偏好的风格，调整描述再试试。</text></view>
-      <view class="result-footer"><MakeupToolButton variant="secondary" @tap="registeredUiAction(editPreference, $event)">调整偏好</MakeupToolButton><MakeupToolButton variant="text" @tap="registeredUiAction(() => { openDemand(result!.recommendations[0]?.catalogStyle || '') })">继续整理预约需求</MakeupToolButton><text class="small-note">喜欢的作品 → 微信沟通 → 回来预约</text><button class="text-action clear-action" @tap="clearSession">清除本次自拍与建议</button></view>
+      <view class="result-footer"><MakeupToolButton variant="secondary" @tap="registeredUiAction(editPreference, $event)">调整偏好</MakeupToolButton><MakeupToolButton variant="text" @tap="registeredUiAction(() => { openDemand('') })">继续整理预约需求</MakeupToolButton><text class="small-note">喜欢的作品 → 微信沟通 → 回来预约</text><button class="text-action clear-action" @tap="clearSession">清除本次自拍与建议</button></view>
     </template>
 
     <view v-if="message" class="form-error" role="alert">{{ message }}</view>

@@ -8,7 +8,7 @@ import { computed, ref } from 'vue'
 import { BookingStatus, ReviewStatus, UserRole } from '@makeup-tool/contracts'
 import BookingCard from '@/components/BookingCard.vue'
 import GenderProfileNotice from '@/components/GenderProfileNotice.vue'
-import { isGender } from '@makeup-tool/validation'
+import { isGender, bookingCalendarDate, bookingOverlaps } from '@makeup-tool/validation'
 import { serviceGenderScopeLabel } from '@/utils/genderPresentation'
 import EmptyState from '@/components/EmptyState.vue'
 import MakeupToolButton from '@/components/MakeupToolButton.vue'
@@ -34,9 +34,32 @@ const profileNotice = ref<InstanceType<typeof GenderProfileNotice>>()
 const showManagement = ref(false)
 const showNotifications = ref(false)
 const error = ref('')
+const clock = ref(Date.now())
+const todayDate = computed(() => bookingCalendarDate(new Date(clock.value).toISOString()))
+const today = computed(() => store.bookings.filter((item) => item.status === BookingStatus.CONFIRMED && bookingCalendarDate(item.startAt) === todayDate.value).sort((a, b) => a.startAt.localeCompare(b.startAt)))
+const scheduleConflicts = computed(() =>
+{
+  const active = store.bookings.filter((item) => [BookingStatus.REQUESTED, BookingStatus.CONFIRMED].includes(item.status) && Date.parse(item.endAt) > clock.value)
+  const conflicted = new Set<string>()
+  for (let left = 0; left < active.length; left++)
+  {
+    for (let right = left + 1; right < active.length; right++)
+    {
+      const first = active[left]
+      const second = active[right]
+      if (!first || !second) continue
+      if (first.artistId === second.artistId && bookingOverlaps(first, second))
+      {
+        conflicted.add(first.id)
+        conflicted.add(second.id)
+      }
+    }
+  }
+  return conflicted.size
+})
 const allowed = computed(() => store.signedIn && store.sessionRole === UserRole.PUBLISHER)
 const pending = computed(() => store.bookings.filter((item) => item.status === BookingStatus.REQUESTED).sort((a, b) => a.startAt.localeCompare(b.startAt)))
-const upcoming = computed(() => store.bookings.filter((item) => item.status === BookingStatus.CONFIRMED && new Date(item.startAt).getTime() > Date.now()).sort((a, b) => a.startAt.localeCompare(b.startAt)))
+const upcoming = computed(() => store.bookings.filter((item) => item.status === BookingStatus.CONFIRMED && new Date(item.startAt).getTime() > clock.value && bookingCalendarDate(item.startAt) !== todayDate.value).sort((a, b) => a.startAt.localeCompare(b.startAt)))
 const statusText = { [ReviewStatus.DRAFT]: '资料草稿', [ReviewStatus.PENDING]: '资料审核中', [ReviewStatus.APPROVED]: '资料已公开', [ReviewStatus.REJECTED]: '资料需修改', [ReviewStatus.HIDDEN]: '资料已隐藏', [ReviewStatus.DISABLED]: '账号已停用' }
 const load = usePrivatePageLoad({
   readyKey: () => allowed.value && store.identityVerified ? `${store.account?.id}:${store.sessionRole}` : '',
@@ -45,6 +68,7 @@ const load = usePrivatePageLoad({
   refreshMs: 30_000,
 })
 async function loadData(silent: boolean, isCurrent: () => boolean) {
+  clock.value = Date.now()
   if (!silent) loading.value = true
   error.value = ''
   try {
@@ -86,10 +110,12 @@ async function markRead(id: string) { try { await store.readNotification(id) } c
       <text v-if="runtimeConfig.isDemo" class="demo-badge">本机演示</text>
       <view v-if="!store.identityVerified" class="binding-alert surface"><view><text>验证本人账户后启用预约与发布</text><text>完成本人账户关联。</text></view><button @tap="navigate('/pages/account/phone', { intent: 'artist' })">去绑定 <XiamiIcon name="chevron-right" :size="16"/></button></view>
       <GenderProfileNotice ref="profileNotice" purpose="publisher" @saved="registeredUiAction(() => { error = '' })" /><view v-if="store.currentPublisher" class="publisher-scope"><view><text>接约范围：{{ serviceGenderScopeLabel(store.currentPublisher) }}</text><text v-if="!store.currentPublisher.serviceGenderScope">存量资料需主动选择后才能接受新预约。</text></view><button @tap="registeredUiAction(() => { navigate('/pages/publisher/apply') })">调整范围 <XiamiIcon name="chevron-right" :size="16" /></button></view>
-      <view class="workspace-metrics"><view><text>{{ pending.length }}</text><text>待接受</text></view><view><text>{{ upcoming.length }}</text><text>已确认</text></view><button @tap="registeredUiAction(() => { navigate('/pages/workspace/calendar') })"><XiamiIcon name="calendar" :size="22"/><text>档期日历</text></button></view>
+      <view class="workspace-metrics"><view><text>{{ pending.length }}</text><text>待接受</text></view><view><text>{{ today.length }}</text><text>今日安排</text></view><button @tap="registeredUiAction(() => { navigate('/pages/workspace/calendar') })"><XiamiIcon name="calendar" :size="22"/><text>档期日历</text></button></view>
       <view v-if="error" class="form-error"><text>{{ error }}</text><button @tap="registeredUiAction(() => { load() })">重新加载</button></view>
+      <view v-if="scheduleConflicts" class="schedule-conflict" role="alert"><text>有 {{ scheduleConflicts }} 个预约时段重叠，接受前请核对并与消费者协调。</text><button @tap="registeredUiAction(() => { navigate('/pages/workspace/calendar') })">查看档期 <XiamiIcon name="arrow-right" :size="16" /></button></view>
       <view class="section-heading"><text class="section-heading__title">需要你确认</text><text class="muted">{{ pending.length }} 个预约</text></view>
       <BrandLoading v-if="loading" label="正在准备预约安排" /><view v-else-if="pending.length" class="stack"><BookingCard v-for="item in pending" :key="item.id" :booking="item" mode="artist" :busy="busyId === item.id" @update="registeredUiAction(() => { update(item.id, $event) })" @remind="registeredUiAction(() => { subscribe(item.id) })" @archive="registeredUiAction(() => { navigate('/pages/workspace/clients', { bookingId: item.id }) })"/></view><EmptyState v-else title="暂时没有待处理预约" description="新申请需在 24 小时内或开始前处理。"/>
+      <view class="section-heading"><text class="section-heading__title">今日安排</text><text class="muted">{{ todayDate }} · {{ today.length }} 个</text></view><view v-if="today.length" class="stack"><BookingCard v-for="item in today" :key="item.id" :booking="item" mode="artist" :busy="busyId === item.id" @update="registeredUiAction(() => { update(item.id, $event) })" @remind="registeredUiAction(() => { subscribe(item.id) })" @archive="registeredUiAction(() => { navigate('/pages/workspace/clients', { bookingId: item.id }) })"/></view><view v-else class="quiet-empty">今天暂无已确认安排，可先处理新申请或维护档期。</view>
       <view class="section-heading"><text class="section-heading__title">接下来的安排</text><button class="section-heading__more" @tap="registeredUiAction(() => { navigate('/pages/workspace/calendar') })">全部档期 <XiamiIcon name="arrow-right" :size="16"/></button></view><view v-if="upcoming.length" class="stack"><BookingCard v-for="item in upcoming.slice(0, 3)" :key="item.id" :booking="item" mode="artist" :busy="busyId === item.id" @update="registeredUiAction(() => { update(item.id, $event) })" @remind="registeredUiAction(() => { subscribe(item.id) })" @archive="registeredUiAction(() => { navigate('/pages/workspace/clients', { bookingId: item.id }) })"/></view><view v-else class="quiet-empty">暂无即将开始的已确认预约</view>
       <button class="workspace-panel-toggle" @tap="registeredUiAction(() => { showManagement = !showManagement })"><view><text>主页与客户</text><text>{{ store.currentPublisher ? statusText[store.currentPublisher.status] : '入驻资料待填写' }} · {{ store.publisherWorks.filter((work) => work.status === ReviewStatus.APPROVED).length }} 个公开作品</text></view><XiamiIcon :name="showManagement ? 'close' : 'chevron-down'" :size="18"/></button>
       <view v-if="showManagement" class="workspace-links"><button @tap="registeredUiAction(() => { navigate('/pages/publisher/apply') })"><XiamiIcon name="user" :size="20"/><view><text>化妆师主页</text><text>资料与服务</text></view><XiamiIcon name="chevron-right" :size="16"/></button><button @tap="registeredUiAction(() => { navigate('/pages/publisher/editor') })"><XiamiIcon name="image" :size="20"/><view><text>作品管理</text><text>发布与审核</text></view><XiamiIcon name="chevron-right" :size="16"/></button><button @tap="registeredUiAction(() => { navigate('/pages/workspace/clients') })"><XiamiIcon name="shield" :size="20"/><view><text>私有客户档案</text><text>授权偏好与妆前准备</text></view><XiamiIcon name="chevron-right" :size="16"/></button></view>
@@ -99,6 +125,9 @@ async function markRead(id: string) { try { await store.readNotification(id) } c
   </view>
 </template>
 <style scoped lang="scss">
+.schedule-conflict { margin-top: 20rpx; padding: 20rpx; border-left: 3rpx solid var(--makeup-error); background: var(--makeup-soft); color: var(--makeup-error); font-size: 14px; line-height: 1.65; }
+.schedule-conflict > button { min-height: 44px; margin: 8rpx 0 0; padding: 8rpx 0; display: flex; align-items: center; gap: 8rpx; background: transparent; color: var(--makeup-primary); font-size: 14px; }
+
 .publisher-scope { display: flex; align-items: center; gap: 16rpx; margin: 16rpx 0; padding: 18rpx 0; color: var(--makeup-primary); font-size: 13px; }
 .publisher-scope > view { display: flex; flex-direction: column; gap: 6rpx; flex: 1; min-width: 0; }
 .publisher-scope > view > text:last-child:not(:first-child) { color: var(--makeup-secondary); }

@@ -1,3 +1,4 @@
+import { normalizeBookingDemand } from './bookingDemand.js'
 import { BookingStatus, CampaignStatus, type AvailabilityInput, type Booking, type BookingInput, type CampaignInput, type ClientRecordInput, type ContentRiskFlag } from '@makeup-tool/contracts'
 
 const hasText = (value: unknown, min: number, max: number) => typeof value === 'string' && value.trim().length >= min && value.trim().length <= max
@@ -95,7 +96,9 @@ function checked<T>(value: T, errors: string[]): T { if (errors.length) throw ne
 export function normalizeBookingInput(value: unknown, at = Date.now()): BookingInput {
   const p = payloadObject(value)
   const input: BookingInput = { artistId: textField(p.artistId), serviceId: textField(p.serviceId), consumerName: textField(p.consumerName), startAt: textField(p.startAt), endAt: textField(p.endAt), people: numberField(p.people), location: textField(p.location), notes: textField(p.notes), contactConfirmed: p.contactConfirmed === true, archiveConsent: p.archiveConsent as boolean }
-  return checked(input, validateBooking(input, at))
+  checked(input, validateBooking(input, at))
+  if (p.demandSnapshot !== undefined) input.demandSnapshot = normalizeBookingDemand(p.demandSnapshot, input)
+  return input
 }
 export function normalizeAvailabilityInput(value: unknown, at = Date.now()): AvailabilityInput { const p = payloadObject(value); const input = { startAt: textField(p.startAt), endAt: textField(p.endAt), note: textField(p.note) }; return checked(input, validateAvailability(input, at)) }
 export function normalizeClientRecordInput(value: unknown): ClientRecordInput {

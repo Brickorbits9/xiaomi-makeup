@@ -58,7 +58,13 @@ export function parseDemandLocally(input: string, config: AppConfig): DemandPars
   const areaAliases: Record<string, string[]> = { 'scnu-gz-university-town': ['华南师范大学广州校区大学城校园', '华师大学城'] }
   const area = config.areas.filter((item) => item.enabled).sort((a, b) => b.shortName.length - a.shortName.length).find((item) => [item.name, item.shortName, ...(areaAliases[item.id] ?? [])].some(alias => compactContent.includes(regionText(alias))))
   const sceneAliases: Record<string, string[]> = { 毕业照: ['毕业照', '毕业拍照'], 写真拍摄: ['写真', '拍照', '摄影'], 舞台演出: ['演出', '舞台', '社团'], 角色扮演: ['角色', 'cos', '漫展'], 婚礼: ['婚礼', '结婚', '新娘'], 日常: ['日常', '约会'] }
-  const scene = config.sceneTags.find((tag) => (sceneAliases[tag] ?? [tag]).some((alias) => content.toLowerCase().includes(alias))) ?? ''
+  const sceneMatches = config.sceneTags.map((tag) =>
+  {
+    const aliases = (sceneAliases[tag] ?? [tag]).filter((alias) => content.toLowerCase().includes(alias))
+    return { tag, length: Math.max(0, ...aliases.map((alias) => alias.length)) }
+  }).filter((item) => item.length > 0)
+  sceneMatches.sort((left, right) => Number(left.tag === '日常') - Number(right.tag === '日常') || right.length - left.length)
+  const scene = sceneMatches[0]?.tag ?? ''
   const style = config.styleTags.find((tag) => content.includes(tag)) ?? (content.includes('清透') || content.includes('自然') ? '日常妆' : '')
   const budgetMatch = content.match(/(?:每人|人均|预算)[^\d]{0,8}(\d{1,6})(?:\s*[—\-~至到]\s*(\d{1,6}))?/)
     ?? content.match(/(?:¥|￥)(\d{1,6})/)
@@ -101,7 +107,8 @@ function serviceIncludesHair(service: ServiceItem): boolean {
   return statements.some((statement) => /发型|盘发/.test(statement))
 }
 
-export function rankMakeupCandidates(demand: MakeupDemand, catalog: PublicCatalog, feedback: MatchFeedback[] = [], consumerGender?: import('@makeup-tool/contracts').Gender): MatchCandidate[] {
+export function rankMakeupCandidates(demand: MakeupDemand, catalog: PublicCatalog, feedback: MatchFeedback[] = [], consumerGender?: import('@makeup-tool/contracts').Gender, options: { limit?: number; serviceId?: string } = {}): MatchCandidate[]
+{
   if (!demand.areaId || !demand.scene) return []
   const signature = demandSignature(demand)
   return catalog.artists.filter(isPublicArtist).filter((artist) => !isGender(consumerGender) || canServeGender(consumerGender, artist.gender, artist.serviceGenderScope)).filter((artist) => artist.areaIds.includes(demand.areaId)).flatMap((artist): MatchCandidate[] => {
@@ -117,7 +124,7 @@ export function rankMakeupCandidates(demand: MakeupDemand, catalog: PublicCatalo
     const services = (dayServices.length ? dayServices : baseServices).filter((service) => Number.isFinite(service.referencePrice) && service.referencePrice >= 0 && !(demand.onSite && service.supportsOnSite === false) && !(service.maxPeople !== undefined && service.maxPeople < demand.people)).filter((service) => {
       const price = knownPerPersonPrice(service, demand.people)
       return demand.budgetPerPerson === undefined || price === undefined || price <= demand.budgetPerPerson
-    }).sort((a, b) => a.referencePrice - b.referencePrice)
+    }).filter(service => !options.serviceId || service.id === options.serviceId).sort((a, b) => a.referencePrice - b.referencePrice)
     const service = services[0]
     if (!service) return []
     const reasons = ['服务地区覆盖你的选择', sceneWorks.length ? `有${demand.scene}场景作品可查看` : `资料中注明提供${demand.scene}服务`]
@@ -151,7 +158,7 @@ export function rankMakeupCandidates(demand: MakeupDemand, catalog: PublicCatalo
     if (adjustment) reasons.push('已参考此设备相似需求的反馈')
     const representative = sceneWorks.find((work) => !demand.style || work.style === demand.style) ?? sceneWorks[0] ?? works[0]
     return [{ artistId: artist.id, serviceId: service.id, ...(representative ? { workId: representative.id } : {}), referencePrice: service.referencePrice, priceUnit: service.priceUnit, reasons, confirmations: [...new Set(confirmations)], score: score + adjustment, strategyVersion: MATCH_STRATEGY_VERSION }]
-  }).sort((a, b) => (isGender(consumerGender) ? Number(catalog.artists.find(artist => artist.id === b.artistId)?.gender === consumerGender) - Number(catalog.artists.find(artist => artist.id === a.artistId)?.gender === consumerGender) : 0) || b.score - a.score || a.artistId.localeCompare(b.artistId)).slice(0, 5)
+  }).sort((a, b) => (isGender(consumerGender) ? Number(catalog.artists.find(artist => artist.id === b.artistId)?.gender === consumerGender) - Number(catalog.artists.find(artist => artist.id === a.artistId)?.gender === consumerGender) : 0) || b.score - a.score || a.artistId.localeCompare(b.artistId)).slice(0, Math.max(1, Math.min(12, options.limit ?? 5)))
 }
 
 export function summarizeMatchFeedback(feedback: MatchFeedback[]): MatchFeedbackSummary {

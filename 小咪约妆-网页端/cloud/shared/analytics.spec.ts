@@ -40,7 +40,7 @@ vi.mock('./runtime', () => {
     createMain: (handler: (action: string, payload: Record<string, unknown>) => unknown) => (event: { action: string; payload: Record<string, unknown> }) => handler(event.action, event.payload),
   }
 })
-import { analyticsDay, parseBrowserMetric, readAnalyticsSummary, recordMetric, reportBrowserMetric } from './analytics'
+import { analyticsDay, normalizeAnalyticsDay, parseBrowserMetric, readAnalyticsSummary, recordMetric, reportBrowserMetric } from './analytics'
 import { main } from '../functions/analytics/index'
 
 const at = new Date('2026-10-13T01:00:00.000Z')
@@ -116,6 +116,37 @@ describe('privacy-preserving operating metrics', () => {
     warning.mockRestore()
   })
 
+  it('deduplicates fulfillment outcomes by booking and type across actors, retries and dates', async () =>
+  {
+    await recordMetric('booking_requested', 'consumer-private', 'cancelled-private', at)
+    await recordMetric('booking_confirmed', 'artist-private', 'cancelled-private', at)
+    await recordMetric('booking_cancelled', 'consumer-private', 'cancelled-private', at)
+    await Promise.all(Array.from({ length: 8 }, (_, index) => recordMetric('booking_completed', `artist-private-${index}`, 'completed-private', at)))
+    await recordMetric('booking_declined', 'artist-private', 'declined-private', at)
+    const next = new Date(at.getTime() + 86400_000)
+    await recordMetric('booking_completed', 'other-private', 'completed-private', next)
+    await recordMetric('booking_cancelled', 'other-private', 'cancelled-private', next)
+    await recordMetric('booking_declined', 'other-private', 'declined-private', next)
+    const summary = await readAnalyticsSummary(7, next)
+    expect(summary.totals).toMatchObject({ bookingRequested: 1, bookingConfirmed: 1, cohortConfirmed: 1, bookingCompleted: 1, bookingCancelled: 1, bookingDeclined: 1 })
+    expect(summary.bookingConfirmationRate).toBe(1)
+    expect(summary.days.at(-1)).toMatchObject({ bookingCompleted: 0, bookingCancelled: 0, bookingDeclined: 0 })
+    const all = JSON.stringify([...memory.collections].map(([name, items]) => [name, [...items]]))
+    expect(all).not.toMatch(/consumer-private|artist-private|other-private|completed-private|cancelled-private|declined-private|income|revenue|feeEstimate/)
+    expect([...memory.collections.keys()].sort()).toEqual(['analyticsBookingCohorts', 'analyticsDaily', 'analyticsDedupe'])
+  })
+
+  it('normalizes fulfillment counters without inventing historical outcomes', async () =>
+  {
+    memory.records('analyticsDaily').set('2026-10-13', { bookingRequested: 3, bookingConfirmed: 2, cohortConfirmed: 2 })
+    const summary = await readAnalyticsSummary(7, at)
+    expect(summary.totals).toMatchObject({ bookingCompleted: 0, bookingCancelled: 0, bookingDeclined: 0, bookingConfirmed: 2 })
+    expect(normalizeAnalyticsDay('2026-10-13', { bookingCompleted: Infinity, bookingCancelled: -1, bookingDeclined: 2.8 })).toMatchObject({ bookingCompleted: 0, bookingCancelled: 0, bookingDeclined: 2 })
+    vi.stubEnv('ANALYTICS_HASH_SECRET', '')
+    await recordMetric('booking_completed', 'artist-private', 'not-recorded', at)
+    expect(memory.records('analyticsDedupe').size).toBe(0)
+  })
+
   it('does not use a default public hash secret and reads a bounded number of aggregate documents', async () => {
     vi.stubEnv('ANALYTICS_HASH_SECRET', '')
     expect(await reportBrowserMetric('visitor', metric(), undefined, at)).toEqual({ accepted: false })
@@ -132,6 +163,10 @@ describe('analytics role boundary', () => {
     expect(await main({ action: 'report', payload: metric() }, {})).toEqual({ accepted: true })
     await expect(main({ action: 'report', payload: { ...metric('contact-event-0001'), type: 'contact_click' } }, {})).rejects.toMatchObject({ code: ErrorCode.AUTH_REQUIRED })
     await expect(main({ action: 'report', payload: { ...metric(), type: 'booking_confirmed' } }, {})).rejects.toMatchObject({ code: ErrorCode.VALIDATION_ERROR })
+    for (const type of ['booking_completed', 'booking_cancelled', 'booking_declined'])
+    {
+      await expect(main({ action: 'report', payload: { ...metric(), type } }, {})).rejects.toMatchObject({ code: ErrorCode.VALIDATION_ERROR })
+    }
     memory.state.user = { id: 'consumer', role: UserRole.CONSUMER, phoneBoundAt: '2026-10-13' }
     expect(await main({ action: 'report', payload: { ...metric('contact-event-0002'), type: 'contact_click' } }, {})).toEqual({ accepted: true })
     memory.state.disabled = true

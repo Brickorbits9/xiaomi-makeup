@@ -5,8 +5,10 @@ import { requireEnabledProfile } from '../../shared/authorization'
 import { expirePendingBookings } from '../../shared/bookingExpiry'
 import { AppError, createMain, currentUser, db, requireVerifiedIdentity, stringField, type CloudUser } from '../../shared/runtime'
 import { newId, releaseSlot, reserveSlot } from '../../shared/schedule'
+import { getPublicAvailability } from './publicAvailability'
 
 export const main = createMain(async (action, payload) => {
+  if (action === 'publicList') return getPublicAvailability(payload)
   if (action === 'list') {
     const artistId = stringField(payload, 'artistId', false)
     if (!artistId) {
@@ -24,8 +26,8 @@ export const main = createMain(async (action, payload) => {
     const owner = await getById<CloudUser>('users', profile.userId)
     if (!['ACTIVE', 'NORMAL'].includes(owner.status)) throw new AppError(ErrorCode.CONTENT_NOT_PUBLIC, '该化妆师暂未开放日历')
     const [blocks, bookings] = await Promise.all([listAll<AvailabilityBlock>('availabilityBlocks', { artistId }, 'startAt'), listAll<Booking>('bookings', { artistId }, 'startAt')])
-    const actual = blocks.map((block) => ({ id: block.id, artistId, publisherUserId: '', startAt: block.startAt, endAt: block.endAt, note: '暂不接约', createdAt: '' }))
-    const occupied: AvailabilityBlock[] = bookings.filter((booking) => isBlockingBooking(booking.status)).map((booking) => ({ id: `occupied-${booking.id}`, artistId, publisherUserId: '', startAt: booking.startAt, endAt: booking.endAt, note: '已预约', createdAt: '' }))
+    const actual = blocks.map((block, index) => ({ id: `busy-${index}`, artistId, publisherUserId: '', startAt: block.startAt, endAt: block.endAt, note: '暂不接约', createdAt: '' }))
+    const occupied: AvailabilityBlock[] = bookings.filter((booking) => isBlockingBooking(booking.status)).map((booking, index) => ({ id: `busy-${blocks.length + index}`, artistId, publisherUserId: '', startAt: booking.startAt, endAt: booking.endAt, note: '已预约', createdAt: '' }))
     return [...actual, ...occupied].sort((a, b) => a.startAt.localeCompare(b.startAt))
   }
   const user = await currentUser()

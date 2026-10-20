@@ -69,21 +69,11 @@ onUnmounted(() => {
     <MakeupToolHeader :area="store.activeArea?.shortName" @area="registeredUiAction(chooseArea, $event)" />
     <CampusAreaPicker ref="areaPicker" hide-trigger :areas="store.config.areas" :model-value="store.activeAreaId" @select="registeredUiAction(store.setActiveArea, $event)" />
     <view class="home-content">
-      <HomePosters :items="homePosters" @open="registeredUiAction(openPoster, $event)" />
       <BrandLoading v-if="store.loading && !store.catalogLoaded" variant="inline" label="正在准备妆造内容" />
 
       <view class="home-brand">
+        <view class="home-brand__copy"><text class="home-brand__title" role="heading" aria-level="1">这次妆造，先说需求</text><text class="home-brand__hint">从风格、预算到时间，找到合适的化妆师。</text></view>
         <image class="home-brand__image" src="/static/home/xiami-cat-hero.png" mode="aspectFit" aria-label="小猫与化妆刷，玫瑰粉简笔画主视觉" />
-        <view class="home-brand__copy">
-          <image class="home-brand__wordmark" src="/static/brand/wordmark-en.png" mode="aspectFit" aria-label="Milow Make-Up" />
-          <text class="home-brand__name" role="heading" aria-level="1">小咪约妆</text>
-        </view>
-      </view>
-
-      <view class="campus-banner">
-        <text class="campus-banner__kicker">{{ store.activeArea?.name }} · 开放试点</text>
-        <text class="campus-banner__title">校园内妆造预约服务一站式平台</text>
-        <button class="campus-banner__link" @tap="openCampus"><text>校园约妆与透明化妆间计划</text><XiamiIcon name="arrow-right" :size="18" /></button>
       </view>
 
       <view class="search surface" role="search">
@@ -93,15 +83,13 @@ onUnmounted(() => {
       </view>
 
       <view class="home-actions" role="group" aria-label="妆造快捷入口">
-        <button tabindex="0" role="button" class="home-action home-action--primary" @tap="registeredUiAction(() => { navigate('/pages/style/index') })">
-          <view class="home-action__top"><XiamiIcon name="sparkle" tone="white" :size="30" /><XiamiIcon name="arrow-right" tone="white" :size="18" /></view>
-          <text class="home-action__title">自拍找妆造</text>
-          <text class="home-action__hint">自拍推荐风格</text>
+        <button tabindex="0" role="button" class="home-action home-action--primary" @tap="registeredUiAction(() => { navigate('/pages/match/index') })">
+          <view class="home-action__top"><XiamiIcon name="edit" tone="white" :size="28" /><XiamiIcon name="arrow-right" tone="white" :size="18" /></view>
+          <text class="home-action__title">填写约妆需求</text><text class="home-action__hint">核对需求，匹配服务与档期</text>
         </button>
-        <button tabindex="0" role="button" class="home-action home-action--match" @tap="registeredUiAction(() => { navigate('/pages/match/index') })">
-          <view class="home-action__top"><XiamiIcon name="edit" :size="30" /><XiamiIcon name="arrow-right" :size="18" /></view>
-          <text class="home-action__title">需求匹配</text>
-          <text class="home-action__hint">按想法与预算</text>
+        <button tabindex="0" role="button" class="home-action home-action--match" @tap="registeredUiAction(() => { navigate('/pages/style/index') })">
+          <view class="home-action__top"><XiamiIcon name="sparkle" :size="28" /><XiamiIcon name="arrow-right" :size="18" /></view>
+          <text class="home-action__title">自拍找妆造</text><text class="home-action__hint">先找灵感，再确认喜欢的风格</text>
         </button>
         <button tabindex="0" role="button" class="home-action home-action--browse" @tap="registeredUiAction(() => { discover({ viewMode: 'artists' }) })">
           <view class="home-action__top"><XiamiIcon name="brush" :size="30" /><XiamiIcon name="chevron-right" tone="muted" :size="18" /></view>
@@ -113,12 +101,15 @@ onUnmounted(() => {
         </button>
       </view>
 
+      <view class="campus-banner"><text class="campus-banner__kicker">{{ store.activeArea?.name }} · 开放试点</text><button class="campus-banner__link" @tap="openCampus"><text>校园约妆与透明化妆间计划</text><XiamiIcon name="arrow-right" :size="18" /></button></view>
+
       <view class="home-categories">
         <view class="home-section-heading"><text class="home-section-heading__kicker">BY OCCASION</text><text role="heading" aria-level="2">妆容分类</text></view>
         <view class="category-grid">
           <button tabindex="0" role="button" v-for="category in categories" :key="category.name" class="category" @tap="registeredUiAction(() => { discover({ style: category.name }) })"><view class="category__icon"><XiamiIcon :name="category.icon" :size="26" /></view><text>{{ category.name }}</text></button>
         </view>
       </view>
+      <view class="home-posters"><HomePosters :items="homePosters" @open="registeredUiAction(openPoster, $event)" /></view>
     </view>
   </view>
 </template>
@@ -126,12 +117,14 @@ onUnmounted(() => {
 <style scoped lang="scss">
 .home-content { padding-top: 16rpx; }
 .home-page { padding-bottom: calc(148rpx + var(--makeup-safe-bottom)); }
-.home-brand { margin-top: 40rpx; padding: 28rpx 0 24rpx; border-top: 1px solid var(--makeup-border); display: flex; align-items: center; justify-content: center; gap: 24rpx; }
-.home-brand__image { width: 208rpx; height: 208rpx; flex: none; }
+.home-brand { padding: 20rpx 0 28rpx; display: flex; align-items: center; justify-content: space-between; gap: 16rpx; }
+.home-brand__image { width: 124rpx; height: 124rpx; flex: none; }
 .home-brand__copy { display: flex; flex-direction: column; align-items: flex-start; gap: 12rpx; }
 .home-brand__wordmark { width: 140px; height: 20px; }
-.home-brand__name { color: var(--makeup-text); font-size: 14px; line-height: 1.5; letter-spacing: 3px; }
-.campus-banner { padding: 0 0 24rpx; margin-bottom: 24rpx; border-bottom: 1px solid var(--makeup-border); }
+.home-brand__title { color: var(--makeup-text); font-size: 21px; font-weight: 700; line-height: 1.5; }
+.home-brand__hint { color: var(--makeup-secondary); font-size: 13px; line-height: 1.7; }
+.home-posters { margin-top: 32rpx; }
+.campus-banner { padding: 24rpx 0 0; margin-top: 24rpx; border-top: 1px solid var(--makeup-border); }
 .campus-banner__kicker { display: block; color: var(--makeup-primary); font-size: 12px; line-height: 1.6; }
 .campus-banner__title { display: block; margin-top: 8rpx; color: var(--makeup-text); font-size: 16px; line-height: 1.65; font-weight: 600; }
 .campus-banner__link { width: 100%; min-height: 44px; margin: 4rpx 0 0; padding: 8rpx 0; display: flex; align-items: center; justify-content: space-between; gap: 12rpx; background: transparent; color: var(--makeup-secondary); font-size: 13px; line-height: 1.5; text-align: left; }
@@ -158,7 +151,7 @@ onUnmounted(() => {
 .category__icon { width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; border-radius: 12px; background: var(--makeup-card); }
 .category > text { font-size: 15px; white-space: nowrap; }
 .category:active { background: var(--makeup-soft); }
-@media (max-width: 340px) { .home-brand { gap: 12rpx; } .home-brand__image { width: 184rpx; height: 184rpx; } .home-brand__wordmark { width: 120px; height: 17px; } .home-actions { gap: 16rpx; } .home-action { padding-right: 24rpx; padding-left: 24rpx; } .home-action__title { font-size: 16px; } .search { gap: 12rpx; padding-left: 18rpx; } }
-@media (max-height: 740px) { .home-brand { margin-top: 28rpx; padding-top: 20rpx; padding-bottom: 16rpx; } .home-brand__image { width: 176rpx; height: 176rpx; } }
+@media (max-width: 340px) { .home-brand { gap: 12rpx; } .home-brand__image { width: 104rpx; height: 104rpx; } .home-brand__wordmark { width: 120px; height: 17px; } .home-actions { gap: 16rpx; } .home-action { padding-right: 24rpx; padding-left: 24rpx; } .home-action__title { font-size: 16px; } .search { gap: 12rpx; padding-left: 18rpx; } }
+@media (max-height: 740px) { .home-brand { padding-top: 12rpx; padding-bottom: 16rpx; } .home-brand__image { width: 112rpx; height: 112rpx; } }
 @media (prefers-reduced-motion: reduce) { .home-action { transition: none; } .home-action:active { transform: none; } }
 </style>

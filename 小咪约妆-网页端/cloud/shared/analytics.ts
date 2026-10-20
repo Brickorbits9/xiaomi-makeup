@@ -10,8 +10,8 @@ export const analyticsPages = new Set([
   'pages/match/index', 'pages/style/index', 'pages/booking/create', 'pages/booking/index', 'pages/workspace/index',
   'pages/workspace/calendar', 'pages/workspace/clients', 'pages/account/login', 'pages/account/phone', 'pages/campaign/index',
 ])
-const countKeys = ['pageViews', 'visitors', 'activeUsers', 'registrations', 'contactClicks', 'bookingRequested', 'bookingConfirmed', 'cohortConfirmed'] as const
-type MetricType = 'registration' | 'booking_requested' | 'booking_confirmed'
+const countKeys = ['pageViews', 'visitors', 'activeUsers', 'registrations', 'contactClicks', 'bookingRequested', 'bookingConfirmed', 'bookingCompleted', 'bookingCancelled', 'bookingDeclined', 'cohortConfirmed'] as const
+type MetricType = 'registration' | 'booking_requested' | 'booking_confirmed' | 'booking_completed' | 'booking_cancelled' | 'booking_declined'
 export interface BrowserMetric { type: 'page_view' | 'contact_click'; eventId: string; page: string; source: AnalyticsSource }
 export function analyticsConfigured(): boolean { return (process.env.ANALYTICS_HASH_SECRET || '').trim().length >= 32 }
 function key(...values: string[]): string { return createHmac('sha256', process.env.ANALYTICS_HASH_SECRET!).update(JSON.stringify(values)).digest('hex') }
@@ -19,7 +19,7 @@ export function analyticsDay(at = new Date()): string { return new Date(at.getTi
 export function emptySourceCounts(): Record<AnalyticsSource, AnalyticsSourceCount> {
   return Object.fromEntries(analyticsSources.map((source) => [source, { pageViews: 0, visitors: 0, contactClicks: 0 }])) as Record<AnalyticsSource, AnalyticsSourceCount>
 }
-export function emptyAnalyticsDay(day: string): AnalyticsDay { return { day, pageViews: 0, visitors: 0, activeUsers: 0, registrations: 0, contactClicks: 0, bookingRequested: 0, bookingConfirmed: 0, cohortConfirmed: 0, sources: emptySourceCounts() } }
+export function emptyAnalyticsDay(day: string): AnalyticsDay { return { day, pageViews: 0, visitors: 0, activeUsers: 0, registrations: 0, contactClicks: 0, bookingRequested: 0, bookingConfirmed: 0, bookingCompleted: 0, bookingCancelled: 0, bookingDeclined: 0, cohortConfirmed: 0, sources: emptySourceCounts() } }
 function safeCount(value: unknown): number { return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? Math.floor(value) : 0 }
 export function normalizeAnalyticsDay(day: string, raw: unknown): AnalyticsDay {
   const result = emptyAnalyticsDay(day)
@@ -91,12 +91,15 @@ export async function reportBrowserMetric(subject: string, metric: BrowserMetric
 export async function recordMetric(type: MetricType, actorId: string, stableId: string, at = new Date()): Promise<void> {
   if (!analyticsConfigured()) return
   try {
-    if (!actorId || !stableId || !['registration', 'booking_requested', 'booking_confirmed'].includes(type)) throw new Error('invalid server metric')
+    if (!actorId || !stableId || !['registration', 'booking_requested', 'booking_confirmed', 'booking_completed', 'booking_cancelled', 'booking_declined'].includes(type)) throw new Error('invalid server metric')
     const day = analyticsDay(at), eventId = `server-${key(type, stableId)}`, cohortId = key('booking-cohort', stableId)
     await db.runTransaction(async (transaction) => {
       if (await maybeRecord(transaction, 'analyticsDedupe', eventId)) return
       const aggregate = await daily(transaction, day)
       if (type === 'registration') aggregate.registrations++
+      if (type === 'booking_completed') aggregate.bookingCompleted++
+      if (type === 'booking_cancelled') aggregate.bookingCancelled++
+      if (type === 'booking_declined') aggregate.bookingDeclined++
       if (type === 'booking_requested') {
         aggregate.bookingRequested++
         await transaction.collection('analyticsBookingCohorts').doc(cohortId).set({ data: { day, confirmed: false } })

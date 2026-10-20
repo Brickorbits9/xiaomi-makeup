@@ -1,6 +1,8 @@
 import { computed, ref, type Ref } from 'vue'
+import type { PublicAvailabilitySnapshot } from '@makeup-tool/contracts'
+import { isEffectiveBookingBlock, isEnabledCampusArea, normalizePublicAvailabilityQuery, publicBusyIntervals } from '@makeup-tool/validation'
 import { AccountStatus, BookingStatus, CampaignStatus, ReviewStatus, UserRole, type AppConfig, type ArtistProfile, type AvailabilityBlock, type AvailabilityInput, type Booking, type BookingInput, type Campaign, type CampaignInput, type ClientRecord, type ClientRecordInput, type ManagedAccount, type PersonalProfileInput, type PlatformNotification, type PortalRole, type ReminderSettings, type SessionUser, type Work } from '@makeup-tool/contracts'
-import { assertBookingTransition, bookingCalendarDate, bookingOverlaps, contentRiskFlags, isBlockingBooking, normalizeAvailabilityInput, normalizeBookingInput, normalizeCampaignInput, normalizeClientRecordInput, validatePersonalProfileText, isGender, getGenderBookingError, getServiceAreaError } from '@makeup-tool/validation'
+import { createBookingFeeSnapshot, assertBookingDemandContext, assertBookingTransition, bookingCalendarDate, bookingOverlaps, contentRiskFlags, isBlockingBooking, normalizeAvailabilityInput, normalizeBookingInput, normalizeCampaignInput, normalizeClientRecordInput, validatePersonalProfileText, isGender, getGenderBookingError, getServiceAreaError } from '@makeup-tool/validation'
 import * as api from '@/services/api'
 
 const KEY = 'makeup-tool-portals-v2'
@@ -159,12 +161,13 @@ export function createPortalState(context: Context) {
     const policyError = getGenderBookingError(user.personalProfile?.gender, owner?.personalProfile?.gender, artist.serviceGenderScope)
     if (policyError) throw new Error(policyError)
     const areaError = getServiceAreaError(artist.areaIds, context.config.value, false); if (areaError) throw new Error(areaError)
+    assertBookingDemandContext(input.demandSnapshot, artist.areaIds, context.config.value)
     const service = artist.services.find((item) => item.id === input.serviceId)
     if (!service) throw new Error('服务项目已变化，请重新选择')
     if (service.maxPeople !== undefined && input.people > service.maxPeople) throw new Error('预约人数超过该服务人数上限')
     if (service.durationMinutes && Date.parse(input.endAt) - Date.parse(input.startAt) < service.durationMinutes * 60_000) throw new Error('预约时长短于该服务参考时长')
     if (data.bookings.some((item) => item.artistId === artist.id && isBlockingBooking(item.status) && bookingOverlaps(item, input)) || data.blocks.some((item) => item.artistId === artist.id && bookingOverlaps(item, input))) throw new Error('该时间已被占用，请选择其他时间')
-    const result: Booking = { ...input, id: id('booking'), consumerId: user.id, publisherUserId: artist.userId, artistName: artist.displayName, serviceName: service.name, referencePrice: service.referencePrice, priceUnit: service.priceUnit, contactPhone: '13800000000', status: BookingStatus.REQUESTED, expiresAt: new Date(Math.min(Date.now() + 86400_000, Date.parse(input.startAt))).toISOString(), createdAt: now(), updatedAt: now() }
+    const result: Booking = { ...input, ...createBookingFeeSnapshot(service, input.people), id: id('booking'), consumerId: user.id, publisherUserId: artist.userId, artistName: artist.displayName, serviceName: service.name, referencePrice: service.referencePrice, priceUnit: service.priceUnit, contactPhone: '13800000000', status: BookingStatus.REQUESTED, expiresAt: new Date(Math.min(Date.now() + 86400_000, Date.parse(input.startAt))).toISOString(), createdAt: now(), updatedAt: now() }
     data.bookings.push(result); pushNotification(artist.userId, 'BOOKING_NEW', '收到新的预约申请', `${input.consumerName}申请预约${service.name}，请核对时间并处理。`, { bookingId: result.id }); persistPortal(); await loadBookings('consumer'); return clone(result)
   }
   async function updateBooking(bookingId: string, status: BookingStatus, reason = '') {
@@ -184,12 +187,27 @@ export function createPortalState(context: Context) {
       const policyError = getGenderBookingError(consumer.personalProfile?.gender, user.personalProfile?.gender, artist.serviceGenderScope)
       if (policyError) throw new Error(policyError)
       const areaError = getServiceAreaError(artist.areaIds, context.config.value, false); if (areaError) throw new Error(areaError)
+      assertBookingDemandContext(item.demandSnapshot, artist.areaIds, context.config.value)
     }
     if (reason.length > 200) throw new Error('处理说明不可超过200字')
     if ([BookingStatus.DECLINED, BookingStatus.CANCELLED].includes(status) && reason.trim().length < 2) throw new Error('请填写取消或拒绝的原因')
     Object.assign(item, { status, statusReason: reason.trim(), updatedAt: now() })
     const labels = { CONFIRMED: '已确认', DECLINED: '未接受', CANCELLED: '已取消', COMPLETED: '已完成', REQUESTED: '待确认' }
     pushNotification(actor === 'artist' ? item.consumerId : item.publisherUserId, 'BOOKING_STATUS', `预约${labels[status]}`, `${item.artistName} · ${item.serviceName}。请在预约列表查看详情。`, { bookingId }); persistPortal(); await loadBookings(); return clone(item)
+  }
+  async function getPublicAvailabilitySnapshot(artistIds: string[], date: string): Promise<PublicAvailabilitySnapshot>
+  {
+    const query = normalizePublicAvailabilityQuery({ artistIds, date })
+    if (!api.runtimeConfig.isDemo) return api.getPublicAvailability(query.artistIds, query.date)
+    ensureDemoAccounts()
+    const artists = query.artistIds.map(artistId =>
+    {
+      const artist = context.artists.value.find(item => item.id === artistId && item.status === ReviewStatus.APPROVED && !item.disabled && item.areaIds.some(isEnabledCampusArea))
+      const checked = Boolean(artist && data.accounts.some(item => item.id === artist.userId && item.status === AccountStatus.ACTIVE))
+      const busy = checked ? publicBusyIntervals([...data.blocks.filter(item => item.artistId === artistId), ...data.bookings.filter(item => item.artistId === artistId && isEffectiveBookingBlock(item))], query.date) : []
+      return { artistId, checked, busy }
+    })
+    return { date: query.date, checkedAt: now(), artists }
   }
   async function loadAvailability(artistId?: string) {
     expireRequests()
@@ -281,5 +299,5 @@ export function createPortalState(context: Context) {
     if (artist) { artist.disabled = status === AccountStatus.DISABLED; artist.status = status === AccountStatus.DISABLED ? ReviewStatus.DISABLED : ReviewStatus.DRAFT; artist.rejectReason = reason.trim(); artist.updatedAt = now() }
     persistPortal(); await loadOperations(); return clone(user)
   }
-  return { account, registered, phoneVerificationPending, setPhoneVerificationPending, portalRole, bookings, availability, clients, notifications, campaigns, managedAccounts, reminderSettings, getSessionGeneration, isSessionCurrent, hydratePortal, establishAccount, establishDemoAccount, clearPrivatePortal, resetPortal, persistPortal, setPortalRole, assertAccount, signInAsConsumer, bindPhone, bindPhoneDemo, savePersonalProfile, loadBookings, createBooking, updateBooking, loadAvailability, saveAvailability, deleteAvailability, loadClients, saveClient, deleteClient, loadNotifications, readNotification, loadReminderSettings, requestBookingReminder, loadCampaigns, loadOperations, saveCampaign, updateAccount, contentRiskFlags }
+  return { account, registered, phoneVerificationPending, setPhoneVerificationPending, portalRole, bookings, availability, clients, notifications, campaigns, managedAccounts, reminderSettings, getSessionGeneration, isSessionCurrent, hydratePortal, establishAccount, establishDemoAccount, clearPrivatePortal, resetPortal, persistPortal, setPortalRole, assertAccount, signInAsConsumer, bindPhone, bindPhoneDemo, savePersonalProfile, loadBookings, createBooking, updateBooking, getPublicAvailabilitySnapshot, loadAvailability, saveAvailability, deleteAvailability, loadClients, saveClient, deleteClient, loadNotifications, readNotification, loadReminderSettings, requestBookingReminder, loadCampaigns, loadOperations, saveCampaign, updateAccount, contentRiskFlags }
 }

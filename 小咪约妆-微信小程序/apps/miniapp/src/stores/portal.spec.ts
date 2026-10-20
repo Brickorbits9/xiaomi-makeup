@@ -58,3 +58,40 @@ it('a manager cannot inherit or mutate the previous artist identity', async () =
   expect(store.currentPublisher).toBeUndefined()
   expect(store.artists.find(artist => artist.id === 'artist-peach')!.gender).toBe(originalGender)
 })
+
+
+it('保存按人服务费和已确认需求，重开后不随化妆师参考价变化而改写', async () =>
+{
+  const store = await consumer()
+  const service = store.artists.find((artist) => artist.id === input.artistId)!.services[0]!
+  service.referencePrice = 100
+  service.priceUnit = '人'
+  service.maxPeople = 2
+  const demandSnapshot =
+  {
+    areaId: store.artists.find((artist) => artist.id === input.artistId)!.areaIds[0]!,
+    scene: '',
+    style: '',
+    people: 2,
+    date: '2026-10-11',
+    finishTime: '10:00',
+    notes: '已核对发型需求',
+  }
+  const booking = await store.createBooking({ ...input, people: 2, demandSnapshot })
+  expect(booking.feeEstimate?.breakdown).toMatchObject(
+  {
+    baseAmountCents: 20000,
+    consumerPayableCents: 21000,
+    artistReceivableCents: 19000,
+    platformFeeCents: 2000,
+  })
+  expect(booking.paymentStatus).toBe('NOT_ENABLED')
+  service.referencePrice = 999
+  demandSnapshot.notes = '本地对象已改变'
+  setActivePinia(createPinia())
+  const reopened = useMakeupToolStore()
+  reopened.hydrate()
+  await reopened.loadBookings()
+  expect(reopened.bookings[0]?.feeEstimate).toEqual(booking.feeEstimate)
+  expect(reopened.bookings[0]?.demandSnapshot?.notes).toBe('已核对发型需求')
+})

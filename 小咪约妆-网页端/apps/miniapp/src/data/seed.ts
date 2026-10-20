@@ -23,7 +23,21 @@ export const demoConfig: AppConfig = {
   updatedAt: createdAt,
 }
 
-const service = (id: string, name: string, referencePrice: number, description: string, priceUnit = '次') => ({ id, name, referencePrice, description, priceUnit })
+const demoScheduleParameters: Record<string, { durationMinutes: number; maxPeople: number }> =
+{
+  'peach-daily': { durationMinutes: 60, maxPeople: 3 },
+  'stage-group': { durationMinutes: 45, maxPeople: 8 },
+}
+
+function service(id: string, name: string, referencePrice: number, description: string, priceUnit = '次')
+{
+  const parameters = demoScheduleParameters[id]
+  return {
+    id, name, referencePrice, priceUnit,
+    description: parameters ? `${description}。演示参数：每人${parameters.durationMinutes}分钟，最多${parameters.maxPeople}人，模拟数据不代表真实接约能力。` : description,
+    ...(parameters ?? {}),
+  }
+}
 
 // Fictional demo self-reports; never backfill real or previously cached users.
 export const demoArtists: ArtistProfile[] = [

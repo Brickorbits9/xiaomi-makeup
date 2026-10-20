@@ -1,7 +1,7 @@
 import { Router } from 'express'
 import { Types } from 'mongoose'
 import { z } from 'zod'
-import { validateAvailability } from '@makeup-tool/validation'
+import { ENABLED_CAMPUS_AREA_IDS, isEffectiveBookingBlock, normalizePublicAvailabilityQuery, publicBusyIntervals, validateAvailability } from '@makeup-tool/validation'
 import { AppError, asyncHandler, routeParam, sendData } from '../lib/http.js'
 import { objectId, portalView } from '../lib/portal.js'
 import { parse } from '../lib/validation.js'
@@ -11,6 +11,34 @@ import { AvailabilityModel, BookingModel } from '../models/Portal.js'
 import { occupySchedule, portalTransaction, releaseSchedule, scheduleTimes } from '../services/schedule.js'
 
 const router = Router()
+router.get('/public-availability', asyncHandler(async (req, res) =>
+{
+  let query
+  try
+  {
+    query = normalizePublicAvailabilityQuery({ artistIds: typeof req.query.artistIds === 'string' ? req.query.artistIds.split(',') : [], date: req.query.date })
+  }
+  catch (error)
+  {
+    throw new AppError(422, 'VALIDATION_ERROR', error instanceof Error ? error.message : '档期查询参数不正确')
+  }
+  const ids = query.artistIds.map(objectId)
+  const start = new Date(`${query.date}T00:00:00+08:00`)
+  const end = new Date(start.getTime() + 86400_000)
+  const profiles = await ArtistProfileModel.find({ _id: { $in: ids }, status: 'APPROVED', disabled: false, areaIds: { $in: [...ENABLED_CAMPUS_AREA_IDS] } }).select('_id userId').lean()
+  const owners = await UserModel.find({ _id: { $in: profiles.map(profile => profile.userId) }, status: { $in: ['ACTIVE', 'NORMAL'] } }).select('_id').lean()
+  const activeOwners = new Set(owners.map(owner => String(owner._id)))
+  const visibleIds = profiles.filter(profile => activeOwners.has(String(profile.userId))).map(profile => profile._id)
+  const [blocks, bookings] = visibleIds.length ? await Promise.all([
+    AvailabilityModel.find({ artistId: { $in: visibleIds }, startAt: { $lt: end }, endAt: { $gt: start } }).select('artistId startAt endAt').lean(),
+    BookingModel.find({ artistId: { $in: visibleIds }, status: { $in: ['REQUESTED', 'CONFIRMED'] }, startAt: { $lt: end }, endAt: { $gt: start } }).select('artistId startAt endAt status requestExpiresAt createdAt').lean(),
+  ]) : [[], []]
+  const visible = new Set(visibleIds.map(String))
+  const intervals = [...blocks, ...bookings.filter(item => item.status !== 'REQUESTED' || isEffectiveBookingBlock({ status: item.status, startAt: item.startAt.toISOString(), createdAt: item.createdAt ? item.createdAt.toISOString() : '', ...(item.requestExpiresAt ? { expiresAt: item.requestExpiresAt.toISOString() } : {}) }))]
+  const artists = query.artistIds.map(artistId => ({ artistId, checked: visible.has(artistId), busy: visible.has(artistId) ? publicBusyIntervals(intervals.filter(item => String(item.artistId) === artistId).map(item => ({ startAt: item.startAt.toISOString(), endAt: item.endAt.toISOString() })), query.date) : [] }))
+  res.set('Cache-Control', 'no-store')
+  sendData(res, { date: query.date, checkedAt: new Date().toISOString(), artists })
+}))
 router.get('/availability', (req, res, next) => {
   if (typeof req.query.artistId === 'string') return next()
   void requirePublisher(req, res, next)
@@ -23,10 +51,10 @@ router.get('/availability', (req, res, next) => {
     if (!owner || !['ACTIVE', 'NORMAL'].includes(owner.status)) throw new AppError(404, 'NOT_FOUND', '化妆师主页不存在')
   }
   const blocks = await AvailabilityModel.find({ artistId: profile._id, endAt: { $gt: new Date() } }).sort({ startAt: 1 }).limit(500).lean()
-  const results = blocks.map((item) => publicId ? { id: String(item._id), artistId: String(item.artistId), publisherUserId: '', startAt: item.startAt.toISOString(), endAt: item.endAt.toISOString(), note: '暂不接约', createdAt: item.createdAt.toISOString() } : portalView(item))
+  const results = blocks.map((item, index) => publicId ? { id: `busy-${index}`, artistId: String(item.artistId), publisherUserId: '', startAt: item.startAt.toISOString(), endAt: item.endAt.toISOString(), note: '暂不接约', createdAt: '' } : portalView(item))
   if (publicId) {
     const bookings = await BookingModel.find({ artistId: profile._id, status: { $in: ['REQUESTED', 'CONFIRMED'] }, endAt: { $gt: new Date() } }).select('_id artistId startAt endAt createdAt').sort({ startAt: 1 }).limit(500).lean()
-    results.push(...bookings.map((item) => ({ id: `booking_${item._id}`, artistId: String(item.artistId), publisherUserId: '', startAt: item.startAt.toISOString(), endAt: item.endAt.toISOString(), note: '已预约', createdAt: item.createdAt.toISOString() })))
+    results.push(...bookings.map((item, index) => ({ id: `busy-${blocks.length + index}`, artistId: String(item.artistId), publisherUserId: '', startAt: item.startAt.toISOString(), endAt: item.endAt.toISOString(), note: '已预约', createdAt: '' })))
   }
   sendData(res, results)
 }))

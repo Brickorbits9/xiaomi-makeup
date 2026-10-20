@@ -18,6 +18,7 @@ export * from './matching.js'
 export * from './assistant.js'
 export * from './style-agent.js'
 export * from './booking.js'
+export * from './availability.js'
 export * from './accountProfile.js'
 
 export class DomainError extends Error {
@@ -106,3 +107,6 @@ export function requireAdmin(role: UserRole, status: AccountStatus): void {
     throw new DomainError(ErrorCode.PERMISSION_DENIED, '当前账号没有审核权限')
   }
 }
+
+export * from './serviceFees.js'
+export * from './bookingDemand.js'

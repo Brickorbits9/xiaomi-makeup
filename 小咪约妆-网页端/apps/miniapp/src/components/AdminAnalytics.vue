@@ -43,6 +43,7 @@ onBeforeUnmount(() => { revision++ })
         <text v-if="!summary.configured" class="analytics-note">统计尚未启用。部署时配置服务端统计密钥后开始记录。</text>
         <view class="analytics-metrics"><view><text>{{ number(today?.visitors) }}</text><text>今日访客 UV</text></view><view><text>{{ number(today?.pageViews) }}</text><text>今日浏览 PV</text></view><view><text>{{ number(today?.activeUsers) }}</text><text>今日活跃用户</text></view><view><text>{{ number(summary.totals.registrations) }}</text><text>期间新注册</text></view></view>
         <view class="analytics-funnel"><text class="analytics-subtitle">预约进展</text><view class="analytics-funnel__items"><view><text>{{ number(summary.totals.contactClicks) }}</text><text>联系点击</text></view><XiamiIcon name="chevron-right" :size="16" /><view><text>{{ number(summary.totals.bookingRequested) }}</text><text>预约申请</text></view><XiamiIcon name="chevron-right" :size="16" /><view><text>{{ number(summary.totals.cohortConfirmed) }}</text><text>申请已确认</text></view></view><text class="analytics-note">申请确认率 {{ summary.configured && summary.bookingConfirmationRate !== null ? (summary.bookingConfirmationRate * 100).toFixed(1) + '%' : '—' }} · 按期间提交的预约计算，包含之后确认。</text></view>
+        <view class="analytics-fulfillment"><text class="analytics-subtitle">履约记录</text><view class="analytics-fulfillment__items"><view><text>{{ number(summary.totals.bookingCompleted) }}</text><text>服务完成</text></view><view><text>{{ number(summary.totals.bookingCancelled) }}</text><text>预约取消</text></view><view><text>{{ number(summary.totals.bookingDeclined) }}</text><text>化妆师婉拒</text></view></view><text class="analytics-note">按期间实际提交的状态变更统计；婉拒仅含化妆师主动处理，不含超时关闭。曾确认的预约不等于已完成服务。仅记录本版本上线后的变更，历史记录未回填；当前不统计成交额或收入。</text></view>
         <view class="analytics-sources"><text class="analytics-subtitle">访问来源</text><view v-for="item in sources" :key="item.key" class="analytics-source"><text>{{ sourceLabels[item.key] }}</text><view class="analytics-source__track"><view :style="{ width: (item.pageViews / maxSource * 100) + '%' }" /></view><text>{{ number(item.pageViews) }}</text></view></view>
         <button class="analytics-daily-toggle" :aria-expanded="dailyOpen" @tap="dailyOpen = !dailyOpen"><text>{{ dailyOpen ? '收起每日数据' : '查看每日数据' }}</text><XiamiIcon :name="dailyOpen ? 'chevron-down' : 'chevron-right'" :size="18" /></button>
         <view v-if="dailyOpen" class="analytics-daily"><view class="analytics-daily__row analytics-daily__head"><text>日期</text><text>UV</text><text>PV</text><text>活跃</text></view><view v-for="day in [...summary.days].reverse()" :key="day.day" class="analytics-daily__row"><text>{{ day.day.slice(5) }}</text><text>{{ number(day.visitors) }}</text><text>{{ number(day.pageViews) }}</text><text>{{ number(day.activeUsers) }}</text></view></view>
@@ -72,6 +73,36 @@ onBeforeUnmount(() => { revision++ })
 .analytics-funnel__items { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 16px; }
 .analytics-funnel__items > view > text:first-child { font-size: 22px; font-weight: 600; color: var(--makeup-primary); font-variant-numeric: tabular-nums; }
 .analytics-note { display: block; margin: 12px 0; color: var(--makeup-secondary); font-size: 12px; line-height: 1.7; }
+.analytics-fulfillment
+{
+  margin-top: 24px;
+  padding-top: 20px;
+  border-top: 1px solid var(--makeup-border);
+}
+.analytics-fulfillment__items
+{
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+.analytics-fulfillment__items > view
+{
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.analytics-fulfillment__items > view > text:first-child
+{
+  color: var(--makeup-primary);
+  font-size: 22px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.analytics-fulfillment__items > view > text:last-child
+{
+  color: var(--makeup-secondary);
+  font-size: 13px;
+}
 .analytics-sources { margin-top: 24px; }
 .analytics-source { display: grid; grid-template-columns: 66px minmax(0, 1fr) 48px; align-items: center; gap: 10px; min-height: 36px; font-size: 13px; }
 .analytics-source > text:last-child { text-align: right; font-variant-numeric: tabular-nums; }

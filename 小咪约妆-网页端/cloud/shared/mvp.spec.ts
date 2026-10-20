@@ -395,7 +395,8 @@ describe('CloudBase verified email release', () => {
     emailIdentity('email-artist', 'artist@example.com')
     await call(bookingMain, 'update', { id: item.id, status: BookingStatus.CONFIRMED })
     const booked = await call<AvailabilityBlock[]>(calendar, 'list', { artistId: profile.id })
-    expect(booked.some((entry) => entry.id === `occupied-${item.id}`)).toBe(true)
+    expect(booked.some((entry) => entry.startAt === item.startAt && entry.endAt === item.endAt && entry.note === '已预约')).toBe(true)
+    expect(JSON.stringify(booked)).not.toContain(item.id)
     expect(JSON.stringify(booked)).not.toContain('consumer@example.com')
     const blockInput = bookingForm(profile.id, 14)
     await call(calendar, 'create', { startAt: blockInput.startAt, endAt: blockInput.endAt, note: '邮箱用户安排' })
@@ -813,13 +814,16 @@ describe('CloudBase three portals', () => {
     const { user: artistUser, profile } = await artistFixture()
     const consumer = await consumerFixture()
     const input = bookingForm(profile.id)
-    const attempts = await Promise.all(Array.from({ length: 8 }, () => bookingMain({ action: 'create', payload: { ...input, consumerId: 'forged', contactPhone: '13800000000', status: BookingStatus.CONFIRMED } }, { requestId: 'race' })))
+    const attempts = await Promise.all(Array.from({ length: 8 }, () => bookingMain({ action: 'create', payload: { ...input, demandSnapshot: { areaId: 'sysu-zhuhai', scene: '写真拍摄', style: '', people: 1, date: bookingCalendarDate(input.startAt), notes: '核对过的需求', identity: 'forged' }, consumerId: 'forged', contactPhone: '13800000000', status: BookingStatus.CONFIRMED, feeRule: { consumerRateBps: 0 }, feeEstimate: { baseAmountCents: 1 }, paymentStatus: 'PAID' } }, { requestId: 'race' })))
     expect(attempts.filter((result) => result.ok)).toHaveLength(1)
     const success = attempts.find((result) => result.ok)!
     if (!success.ok) throw new Error('no booking')
     const booking = success.data as Booking
     expect(booking.status).toBe(BookingStatus.REQUESTED); expect(booking.consumerId).toBe(consumer.user.id)
     expect(booking.contactPhone).not.toBe('13800000000'); expect(booking.publisherUserId).toBe(artistUser.id)
+    expect(booking.demandSnapshot).toEqual({ areaId: 'sysu-zhuhai', scene: '写真拍摄', style: '', people: 1, date: bookingCalendarDate(input.startAt), notes: '核对过的需求' })
+    expect(booking).toMatchObject({ feeRule: { consumerRateBps: 500, artistRateBps: 500 }, feeEstimate: { basis: 'REFERENCE_ONLY', breakdown: { baseAmountCents: 30000, consumerPayableCents: 31500, artistReceivableCents: 28500, platformFeeCents: 3000 } }, paymentStatus: 'NOT_ENABLED' })
+    expect(memory.records('bookings').get(booking.id)?.feeEstimate).toEqual(booking.feeEstimate)
     expect(await call<Booking[]>(bookingMain, 'list', { scope: 'consumer' })).toHaveLength(1)
     memory.context.openid = 'unknown-guest'
     const slots = await call<AvailabilityBlock[]>(calendar, 'list', { artistId: profile.id })
@@ -881,6 +885,44 @@ describe('CloudBase three portals', () => {
     expect([...memory.records('notifications').values()].filter((value) => value.bookingId === item.id)).toHaveLength(4)
     memory.context.openid = 'new-publisher'
     expect((await failure(bookingMain, 'update', { id: item.id, status: BookingStatus.CONFIRMED })).code).toBe(ErrorCode.VALIDATION_ERROR)
+  })
+
+  it('records fulfillment only after successful booking transitions and excludes automatic expiry', async () =>
+  {
+    vi.useFakeTimers()
+    try
+    {
+      const { profile } = await artistFixture()
+      await consumerFixture()
+      process.env.ANALYTICS_HASH_SECRET = 'test-private-analytics-secret-at-least-32-chars'
+      const completed = await call<Booking>(bookingMain, 'create', bookingForm(profile.id, 10))
+      const cancelled = await call<Booking>(bookingMain, 'create', bookingForm(profile.id, 12))
+      const declined = await call<Booking>(bookingMain, 'create', bookingForm(profile.id, 14))
+      const expired = await call<Booking>(bookingMain, 'create', bookingForm(profile.id, 16))
+      await call(bookingMain, 'update', { id: cancelled.id, status: BookingStatus.CANCELLED, reason: '时间调整' })
+      expect((await failure(bookingMain, 'update', { id: completed.id, status: BookingStatus.COMPLETED })).code).toBe(ErrorCode.VALIDATION_ERROR)
+      memory.context.openid = 'new-publisher'
+      await call(bookingMain, 'update', { id: declined.id, status: BookingStatus.DECLINED, reason: '无法接约' })
+      await call(bookingMain, 'update', { id: completed.id, status: BookingStatus.CONFIRMED })
+      memory.records('bookings').get(expired.id)!.expiresAt = new Date(Date.now() - 1000).toISOString()
+      await call(calendar, 'list', { artistId: profile.id })
+      expect(memory.records('bookings').get(expired.id)?.status).toBe(BookingStatus.DECLINED)
+      expect([...memory.records('analyticsDaily').values()].reduce((sum, day) => sum + Number(day.bookingCompleted), 0)).toBe(0)
+      vi.setSystemTime(new Date(Date.parse(completed.endAt) + 1000))
+      await call(bookingMain, 'update', { id: completed.id, status: BookingStatus.COMPLETED })
+      expect((await failure(bookingMain, 'update', { id: completed.id, status: BookingStatus.COMPLETED })).code).toBe(ErrorCode.VALIDATION_ERROR)
+      const days = [...memory.records('analyticsDaily').values()]
+      for (const field of ['bookingCompleted', 'bookingCancelled', 'bookingDeclined', 'bookingConfirmed', 'cohortConfirmed'])
+      {
+        expect(days.reduce((sum, day) => sum + Number(day[field]), 0)).toBe(1)
+      }
+      const metrics = JSON.stringify([...memory.collections].filter(([name]) => name.startsWith('analytics')).map(([name, values]) => [name, [...values]]))
+      expect(metrics).not.toMatch(/预约测试用户|图书馆|请提前准备|contactPhone|feeEstimate|consumerPayable|artistReceivable/)
+    }
+    finally
+    {
+      vi.useRealTimers()
+    }
   })
 
   it('rechecks identity inside mutations if an account is disabled after request authentication', async () => {
@@ -1118,5 +1160,84 @@ describe('CloudBase approved campus boundaries', () => {
     expect((await failure(operations, 'saveCampaign', campaign)).code).toBe(ErrorCode.VALIDATION_ERROR)
     memory.records('campaigns').set(campaign.id, campaign)
     expect(await call<Campaign[]>(publicCatalog, 'getCampaigns')).toEqual([])
+  })
+})
+
+
+describe('CloudBase public availability snapshots', () =>
+{
+  it('returns merged busy intervals only, without private identities or writes', async () =>
+  {
+    const { profile } = await artistFixture()
+    await consumerFixture()
+    const input = bookingForm(profile.id)
+    const booking = await call<Booking>(bookingMain, 'create', input)
+    memory.records('availabilityBlocks').set('private-block-id', { id: 'private-block-id', artistId: profile.id, publisherUserId: 'private-owner', startAt: input.startAt, endAt: input.endAt, note: '私密工作安排', createdAt: 'private-createdAt' })
+    const before = structuredClone(memory.collections)
+    memory.context.openid = ''
+    const snapshot = await call<import('@makeup-tool/contracts').PublicAvailabilitySnapshot>(calendar, 'publicList', { artistIds: [profile.id], date: bookingCalendarDate(input.startAt), consumerId: 'forged-reader' })
+    expect(snapshot).toEqual({ date: bookingCalendarDate(input.startAt), checkedAt: expect.any(String), artists: [{ artistId: profile.id, checked: true, busy: [{ startAt: input.startAt, endAt: input.endAt }] }] })
+    expect(JSON.stringify(snapshot)).not.toMatch(/私密|private-block-id|private-owner|private-createdAt|forged-reader/)
+    expect(JSON.stringify(snapshot)).not.toContain(booking.consumerName)
+    expect(JSON.stringify(snapshot)).not.toContain(booking.id)
+    expect(memory.collections).toEqual(before)
+  })
+  it('never confirms hidden profiles, disabled owners, inactive campuses or missing artists', async () =>
+  {
+    const { profile, user } = await artistFixture()
+    const date = bookingCalendarDate(bookingForm(profile.id).startAt)
+    const hidden = async () => expect((await call<import('@makeup-tool/contracts').PublicAvailabilitySnapshot>(calendar, 'publicList', { artistIds: [profile.id, 'missing-artist'], date })).artists).toEqual([{ artistId: profile.id, checked: false, busy: [] }, { artistId: 'missing-artist', checked: false, busy: [] }])
+    memory.records('users').get(user.id)!.status = AccountStatus.DISABLED
+    await hidden()
+    memory.records('users').get(user.id)!.status = AccountStatus.ACTIVE
+    memory.records('artistProfiles').get(profile.id)!.status = ReviewStatus.PENDING
+    await hidden()
+    memory.records('artistProfiles').get(profile.id)!.status = ReviewStatus.APPROVED
+    memory.records('artistProfiles').get(profile.id)!.areaIds = ['sysu-shenzhen']
+    await hidden()
+  })
+  it('rejects oversized or out-of-range public queries', async () =>
+  {
+    const { profile } = await artistFixture()
+    const date = bookingCalendarDate(bookingForm(profile.id).startAt)
+    for (const payload of [{ artistIds: Array(13).fill(profile.id), date }, { artistIds: [profile.id], date: '2026-02-31' }, { artistIds: [profile.id], date: '2020-01-01' }, { artistIds: [profile.id], date: '2030-01-01' }]) expect((await failure(calendar, 'publicList', payload)).code).toBe(ErrorCode.VALIDATION_ERROR)
+  })
+})
+
+
+describe('CloudBase public availability resource bounds', () =>
+{
+  it.each(['availabilityBlocks', 'bookings'])('fails closed when %s exceeds 200 rows and stops after the overflow probe', async collection =>
+  {
+    const { profile } = await artistFixture()
+    const input = bookingForm(profile.id)
+    for (let index = 0; index < 201; index++) memory.records(collection).set(`history-${index}`, { _id: `history-${index}`, id: `history-${index}`, artistId: profile.id, startAt: input.startAt, endAt: input.endAt, status: BookingStatus.REQUESTED })
+    const reads = vi.spyOn(memory.database, 'collection')
+    const snapshot = await call<import('@makeup-tool/contracts').PublicAvailabilitySnapshot>(calendar, 'publicList', { artistIds: [profile.id], date: bookingCalendarDate(input.startAt) })
+    expect(snapshot.artists).toEqual([{ artistId: profile.id, checked: false, busy: [] }])
+    expect(reads.mock.calls.filter(([name]) => name === collection)).toHaveLength(3)
+    memory.records(collection).delete('history-200')
+    const complete = await call<import('@makeup-tool/contracts').PublicAvailabilitySnapshot>(calendar, 'publicList', { artistIds: [profile.id], date: bookingCalendarDate(input.startAt) })
+    expect(complete.artists).toEqual([{ artistId: profile.id, checked: true, busy: [{ startAt: input.startAt, endAt: input.endAt }] }])
+  })
+})
+
+
+describe('CloudBase public availability deadline boundaries', () =>
+{
+  it('ignores requests exactly at expiry, uses legacy deadlines and never writes during the public read', async () =>
+  {
+    const { profile } = await artistFixture()
+    const date = bookingCalendarDate(bookingForm(profile.id).startAt)
+    const at = Date.now()
+    vi.spyOn(Date, 'now').mockReturnValue(at)
+    const row = (hour: number, expiry: number | undefined, created: number, status = BookingStatus.REQUESTED) => ({ id: `deadline-${hour}`, artistId: profile.id, status, startAt: toBookingInstant(date, `${hour}:00`), endAt: toBookingInstant(date, `${hour + 1}:00`), createdAt: new Date(created).toISOString(), ...(expiry === undefined ? {} : { expiresAt: new Date(expiry).toISOString() }) })
+    for (const item of [row(10, at, at - 3600_000), row(11, at + 1, at - 3600_000), row(12, at - 1, at - 3600_000, BookingStatus.CONFIRMED), row(14, undefined, at - 86400_000), row(15, undefined, at - 86400_000 + 1)]) memory.records('bookings').set(item.id, item)
+    memory.records('availabilityBlocks')
+    const before = structuredClone(memory.collections)
+    const snapshot = await call<import('@makeup-tool/contracts').PublicAvailabilitySnapshot>(calendar, 'publicList', { artistIds: [profile.id], date })
+    expect(snapshot.artists).toEqual([{ artistId: profile.id, checked: true, busy: [{ startAt: toBookingInstant(date, '11:00'), endAt: toBookingInstant(date, '13:00') }, { startAt: toBookingInstant(date, '15:00'), endAt: toBookingInstant(date, '16:00') }] }])
+    expect(memory.collections).toEqual(before)
+    expect(memory.records('bookings').get('deadline-10')!.status).toBe(BookingStatus.REQUESTED)
   })
 })
