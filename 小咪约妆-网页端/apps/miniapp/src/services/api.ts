@@ -23,9 +23,12 @@ import type {
   UserRole, SessionUser, Booking, BookingInput, BookingStatus, AvailabilityBlock, AvailabilityInput,
   ClientRecord, ClientRecordInput, PlatformNotification, Campaign, CampaignInput, ManagedAccount,
   AccountStatus, ReminderSettings, PersonalProfileInput,
+  LegalConsentInput, LegalConsentReceipt, LegalScene, LegalServiceStatus,
 } from '@makeup-tool/contracts'
-import { buildStylePlanLocally, normalizeStyleAgentRequest, normalizeStylePlanResult, parseDemandLocally } from '@makeup-tool/validation'
+import { DEMO_LEGAL_SERVICE_STATUS, buildStylePlanLocally, normalizeStyleAgentRequest, normalizeStylePlanResult, parseDemandLocally } from '@makeup-tool/validation'
 import { callWebCloud, cancelWebLoginAttempt, isWebBrowser, uploadWebImage } from './webAuth'
+import { assertActiveLegalConsent as readActiveLegalConsent, assertLegalConsentInput, createDemoLegalConsent, rememberLegalConsent, withdrawLocalLegalConsent } from './legalConsent'
+export { bindDemoLegalConsentBooking, configureLegalAccount, listLocalLegalConsents } from './legalConsent'
 export { establishWebSession } from './webAuth'
 
 const dataMode = import.meta.env.VITE_DATA_MODE ?? 'demo'
@@ -163,26 +166,69 @@ export async function getAssistantStatus(): Promise<AssistantStatus> {
   return runtimeConfig.isCloud ? await callCloud('assistant', 'status', {}) : await requestAssistant('/status')
 }
 
+export async function getLegalServiceStatus(): Promise<LegalServiceStatus>
+{
+  if (runtimeConfig.isDemo) return { ...DEMO_LEGAL_SERVICE_STATUS }
+  const status = runtimeConfig.isCloud ? await callCloud<LegalServiceStatus>('legal', 'status', {}) : await requestApi<LegalServiceStatus>('/legal/status', { authenticated: false, fresh: true })
+  const ready = status?.ready === true && status.recordMode === 'server' && /^[a-f0-9]{64}$/.test(status.serviceContextHash || '') && typeof status.operatorName === 'string' && Boolean(status.operatorName.trim()) && typeof status.contact === 'string' && Boolean(status.contact.trim())
+  const aiReady = ready && status.aiReady === true && status.aiProviderName === 'DeepSeek' && typeof status.aiProviderContact === 'string' && Boolean(status.aiProviderContact.trim()) && status.aiDataRegion === 'CN'
+  return { ...status, ready, aiReady }
+}
+
+export function assertActiveLegalConsent(id: string | undefined, scene: LegalScene)
+{
+  const receipt = readActiveLegalConsent(id, scene)
+  const expectedMode = runtimeConfig.isDemo ? 'device-demo' : 'server'
+  const expectedSubject = runtimeConfig.isDemo ? 'demo-device' : 'account'
+  if (receipt.recordMode !== expectedMode || receipt.subjectType !== expectedSubject) throw new Error('本次授权记录不属于当前服务模式，请重新确认。')
+  return receipt
+}
+
+export async function createLegalConsent(input: LegalConsentInput): Promise<LegalConsentReceipt>
+{
+  assertLegalConsentInput(input)
+  const status = await getLegalServiceStatus()
+  if (input.serviceContextHash !== status.serviceContextHash) throw new Error('服务主体或数据接收方信息已变化，请重新检查并确认。')
+  if (!status.ready || input.scene === 'STYLE_AI_SUMMARY' && !status.aiReady) throw new Error('运营主体、联系渠道或AI处理信息尚未完成公示，暂不能继续此操作。你仍可浏览或使用本地规则。')
+  if (runtimeConfig.isDemo) return createDemoLegalConsent(input)
+  const receipt = runtimeConfig.isCloud ? await callCloud<LegalConsentReceipt>('legal', 'create', input) : await requestApi<LegalConsentReceipt>('/legal/consents', { method: 'POST', data: input })
+  if (receipt.scene !== input.scene || receipt.documentId !== input.documentId || receipt.version !== input.version || receipt.contentHash !== input.contentHash || receipt.serviceContextHash !== input.serviceContextHash || receipt.recordMode !== 'server' || receipt.subjectType !== 'account' || receipt.withdrawnAt) throw new Error('授权记录未通过核对，请重新确认。')
+  rememberLegalConsent(receipt)
+  return assertActiveLegalConsent(receipt.id, input.scene)
+}
+
+export async function withdrawLegalConsent(id: string): Promise<LegalConsentReceipt>
+{
+  if (runtimeConfig.isDemo) return withdrawLocalLegalConsent(id)
+  if (runtimeConfig.isCloud) await callCloud('legal', 'withdraw', { id })
+  else await requestApi(`/legal/consents/${encodeURIComponent(id)}/withdraw`, { method: 'POST', data: {} })
+  return withdrawLocalLegalConsent(id)
+}
+
 /** Face photos and landmarks never enter this request. The shared validator rejects extra fields. */
 export async function generateStylePlan(input: StyleAgentRequest): Promise<StylePlanResult> {
   const payload = normalizeStyleAgentRequest(input)
   if (!payload.useAi) return buildStylePlanLocally(payload)
+  if (runtimeConfig.isDemo) throw new Error('本机演示不发送远程AI请求，可使用本地规则。')
+  assertActiveLegalConsent(payload.consentReceiptId, 'STYLE_AI_SUMMARY')
   try {
     const response = runtimeConfig.isCloud
       ? await callCloud<StylePlanResult>('assistant', 'style', payload)
-      : await requestAssistant<StylePlanResult>('/style', payload)
+      : await requestApi<StylePlanResult>('/assistant/style', { method: 'POST', data: payload })
     return normalizeStylePlanResult(response, payload)
   } catch {
     return { ...buildStylePlanLocally({ ...payload, useAi: false }), notice: 'AI 暂未完成，已生成本地建议。你可以返回偏好页重试。' }
   }
 }
 
-export async function parseAssistantDemand(text: string, config: AppConfig, useAi: boolean): Promise<DemandParseResult> {
+export async function parseAssistantDemand(text: string, config: AppConfig, useAi: boolean, consentReceiptId?: string): Promise<DemandParseResult> {
   if (!useAi) return parseDemandLocally(text, config)
+  if (runtimeConfig.isDemo) throw new Error('本机演示不发送远程AI请求，可使用本地规则。')
+  assertActiveLegalConsent(consentReceiptId, 'STYLE_AI_SUMMARY')
   const options = { areas: config.areas, styleTags: config.styleTags, sceneTags: config.sceneTags }
   try {
-    const payload = { text, config: options, useAi: true }
-    return runtimeConfig.isCloud ? await callCloud('assistant', 'parse', payload) : await requestAssistant('/parse', payload)
+    const payload = { text, config: options, useAi: true, consentReceiptId }
+    return runtimeConfig.isCloud ? await callCloud('assistant', 'parse', payload) : await requestApi('/assistant/parse', { method: 'POST', data: payload })
   } catch { return { ...parseDemandLocally(text, config), notice: '需求助手暂不可用，已切换为本地整理。请核对需求卡。' } }
 }
 
@@ -213,7 +259,11 @@ export async function switchAccountRole(role: UserRole): Promise<SessionUser> { 
 
 export async function listBookings(scope: 'consumer' | 'artist'): Promise<Booking[]> { return runtimeConfig.isCloud ? callCloud('booking', 'list', { scope }) : requestApi(`/reservations?scope=${scope}`) }
 export async function sendBooking(input: BookingInput): Promise<Booking> { return runtimeConfig.isCloud ? callCloud('booking', 'create', input) : requestApi('/reservations', { method: 'POST', data: input }) }
-export async function changeBooking(id: string, status: BookingStatus, reason: string): Promise<Booking> { return runtimeConfig.isCloud ? callCloud('booking', 'update', { id, status, reason }) : requestApi(`/reservations/${encodeURIComponent(id)}`, { method: 'PATCH', data: { status, reason } }) }
+export async function changeBooking(id: string, status: BookingStatus, reason: string, consentReceiptId?: string): Promise<Booking>
+{
+  const payload = { status, reason, ...(consentReceiptId ? { consentReceiptId } : {}) }
+  return runtimeConfig.isCloud ? callCloud('booking', 'update', { id, ...payload }) : requestApi(`/reservations/${encodeURIComponent(id)}`, { method: 'PATCH', data: payload })
+}
 export async function listAvailability(artistId?: string): Promise<AvailabilityBlock[]> { return runtimeConfig.isCloud ? callCloud('calendar', 'list', { ...(artistId ? { artistId } : {}) }) : requestApi(`/calendar/availability${artistId ? `?artistId=${encodeURIComponent(artistId)}` : ''}`, { authenticated: !artistId }) }
 export async function getPublicAvailability(artistIds: string[], date: string): Promise<PublicAvailabilitySnapshot>
 {

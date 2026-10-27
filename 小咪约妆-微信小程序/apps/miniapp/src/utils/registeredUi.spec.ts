@@ -43,7 +43,7 @@ interface TemplateNode {
 const src = fileURLToPath(new URL('../', import.meta.url))
 const pages = readdirSync(`${src}pages`, { recursive: true }).filter((path) => String(path).endsWith('.vue') && !String(path).startsWith('account/') && !['profile/index.vue', 'legal/index.vue'].includes(String(path))).map((path) => `pages/${path}`)
 const components = ['HomePosters', 'ContactPanel', 'ArtworkCard', 'ArtistCard', 'MatchCandidateCard', 'BookingCard', 'MonthCalendar', 'CampusAreaOptions', 'CampusAreaPicker'].map((name) => `components/${name}.vue`)
-const directActions = new Set(['goBack', 'goHome', 'goWorks', 'toHome', 'cancelCamera', 'clearSession', 'login'])
+const directActions = new Set(['goBack', 'goHome', 'goWorks', 'toHome', 'cancelCamera', 'clearSession', 'cancelLegalConsent', 'login'])
 
 function nodes(file: string) {
   const { descriptor, errors } = parse(readFileSync(`${src}${file}`, 'utf8'))

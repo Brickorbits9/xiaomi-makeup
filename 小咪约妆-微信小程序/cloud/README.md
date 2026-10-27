@@ -1,19 +1,27 @@
 # 三端云函数部署与真实联调
 
-本目录包括消费者、化妆师和管理团队共用的 CloudBase 后端。`build` 将生成 12 个独立云函数：auth、public、publisher、feedback、admin、assistant、booking、calendar、customer、notification、operations、reminder。构建成功不等于线上部署成功；本轮没有使用真实小程序凭据、真实用户手机号或实际发送微信消息。
+本目录包括消费者、化妆师和管理团队共用的 CloudBase 后端。`build` 将生成 13 个独立云函数：auth、legal、public、publisher、feedback、admin、assistant、booking、calendar、customer、notification、operations、reminder。构建成功不等于线上部署成功；本轮没有使用真实小程序凭据、真实用户手机号或实际发送微信消息。
 
 ## 部署顺序
 
-1. 在同一 CloudBase 环境创建集合：users、artistProfiles、works、appConfig、feedbackReports、moderationActions、assistantUsage、phoneBindings、bookings、scheduleDays、availabilityBlocks、clientRecords、notifications、campaigns、reminderGrants、reminderDeliveries。
+1. 在同一 CloudBase 环境创建集合：users、artistProfiles、works、appConfig、feedbackReports、moderationActions、assistantUsage、legalConsents、phoneBindings、bookings、scheduleDays、availabilityBlocks、clientRecords、notifications、campaigns、reminderGrants、reminderDeliveries。
 2. 对每个集合应用 `database.rules.deny-direct.json`，禁止客户端直接读写。客户端只可通过云函数访问角色范围内的数据，客户档案、绑定手机号和消息授权不得开放直接查询。
 3. 应用 `database.indexes.json`。`openid` 和 `artistProfiles.userId` 唯一索引应先处理历史重复记录再创建。`phoneBindings`、`scheduleDays`、提醒授权和发送状态通过确定性文档 ID 防止重复。
 4. 上传 `dist` 中每个云函数，安装其服务器依赖。auth 的 config.json 声明 `phonenumber.getPhoneNumber`；reminder 声明 `subscribeMessage.send` 和每 10 分钟的定时器。
 5. 初始化 appConfig、公开作品和资料。历史用户没有验证手机号时可登录并浏览，发布、预约、客户档案和管理操作须先通过微信手机号授权。公开文字举报继续允许游客提交，仅保存待审核反馈；举报入口不提供私有数据查询或举报队列读取。
 
+## 法律授权部署
+
+`legal` 云函数提供服务主体公示、本人协议确认及撤回接口。必须与其他业务函数一并部署，并预先创建 `legalConsents` 集合、应用 `database.indexes.json` 中的对应索引；该集合沿用 `database.rules.deny-direct.json`，禁止客户端直接读取或写入。账号只能经云函数访问本人的记录，预约凭证由服务端在同一事务中绑定。
+
+在相关云函数配置同一组真实服务端信息：`LEGAL_OPERATOR_NAME`、`LEGAL_CONTACT`。远程AI还须配置并核实 `LEGAL_AI_PROVIDER_NAME`、`LEGAL_AI_PROVIDER_CONTACT`、`LEGAL_AI_DATA_REGION` 及实际模型端点。名称、联系方式留空时，面部分析授权、新预约及接约保持关闭；远程AI信息不完整时不发送远程请求。本机演示记录不作为正式凭证。
+
+目标服务仅面向年满18周岁的用户，成年勾选属于本人声明，不代表实名年龄核验。消费者与化妆师分别确认本次预约；撤回不自动删除依法应保存的历史记录。生产保存期限、个人信息权利请求、投诉受理和账号注册所需的运营及身份服务商公示，须在正式开放前落实。构建或示例配置检查不代表已发布或完成这些经营条件。
+
 ## 身份、预约与数据隔离
 
 - auth 读取微信云函数上下文中的真实 OPENID；不会使用调用参数中的 openid、手机号或 phoneBound 标记。`bindPhone` 只接受微信按钮回调的 code，在服务端交换手机号，并核对返回水印的 AppID（如果返回水印且运行上下文有 AppID）。手机号只存于私有账号记录，对页面返回脱敏号码。相同手机号无法绑定多个微信账号。
-- 管理身份使用服务端 `ADMIN_PHONES` 白名单，必须先通过微信手机号授权核验；手工输入号码、客户端身份和历史 ADMIN 字段都不授予管理权限。所有 12 个云函数须配置一致白名单，每次私有请求重新核验，改绑或移出白名单后撤销权限。`ADMIN_OPENIDS` 仅在手机号白名单为空时兼容旧部署，仍要求真实微信身份和已验证手机号。消费者可以申请化妆师身份，实际公开资料和作品仍需人工审核；切换端口不能越权查看他人的私有记录，管理身份不随消费者/化妆师选择而降级。部署和真实号码验收见 [登录与管理员部署说明](../docs/小咪约妆_登录与管理员部署说明.md)。
+- 管理身份使用服务端 `ADMIN_PHONES` 白名单，必须先通过微信手机号授权核验；手工输入号码、客户端身份和历史 ADMIN 字段都不授予管理权限。所有 13 个云函数须配置一致白名单，每次私有请求重新核验，改绑或移出白名单后撤销权限。`ADMIN_OPENIDS` 仅在手机号白名单为空时兼容旧部署，仍要求真实微信身份和已验证手机号。消费者可以申请化妆师身份，实际公开资料和作品仍需人工审核；切换端口不能越权查看他人的私有记录，管理身份不随消费者/化妆师选择而降级。部署和真实号码验收见 [登录与管理员部署说明](../docs/小咪约妆_登录与管理员部署说明.md)。
 - 新预约记录已沟通确认、档案授权、服务/价格快照、联系人和具体时间。申请和确认均占用时段。所有申请和停约块通过同一个化妆师当天事务文档防止并发重叠。开始时间、结束时间按 UTC+8 显示，15 分钟间隔、同日、不超过 8 小时。
 - 未确认申请将在创建后 24 小时或开始时（以较早者为准）自动关闭，状态记为未接约（DECLINED）。相关预约/日历访问和定时器都会执行过期清理；清理释放时段并生成双方站内通知。
 - 消费者日历只返回占用时间和“已预约/暂不接约”，不返回客户姓名、电话或停约私人备注。化妆师自有日历不传 artistId，返回本人停约块的原始备注；收到的预约从独立的本人预约列表读取，避免把预约占用块重复当成可删停约块。客户档案只允许归属化妆师读取、修改和删除。从预约建立档案须已确认或已完成且有该预约明确授权，使用确定性文档 ID 将同一预约重复保存合并为一条档案。手工档案须确认已取得客户授权。

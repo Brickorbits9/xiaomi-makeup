@@ -11,7 +11,7 @@ const api = vi.hoisted(() => ({
   listBookings: vi.fn(), listAvailability: vi.fn(), listClients: vi.fn(), listNotifications: vi.fn(),
   listManagedAccounts: vi.fn(), listCampaigns: vi.fn(), getModerationQueue: vi.fn(),
 }))
-vi.mock('@/services/api', () => api)
+vi.mock('@/services/api', async () => ({ ...(await vi.importActual<typeof import('@/services/legalConsent')>('@/services/legalConsent')), ...api }))
 
 const at = '2026-10-09T00:00:00.000Z'
 const user = (id: string, role = UserRole.PUBLISHER): SessionUser => ({ id, role, status: AccountStatus.ACTIVE, phoneBound: true, wechatBound: true, createdAt: at, personalProfile: { gender: 'female', nickname: '测试用户', bio: '', avatar: '', updatedAt: at } })

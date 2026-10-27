@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { getLegalDocument } from '@makeup-tool/validation'
 import { demoConfig } from '../data/seed'
 
 const storage = new Map<string, unknown>()
@@ -12,6 +13,14 @@ beforeEach(() => {
   vi.stubEnv('VITE_ASSISTANT_API_BASE_URL', 'http://localhost:3001/api')
 })
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.useRealTimers() })
+
+async function prepareAiConsent()
+{
+  const legal = await import('./legalConsent')
+  const document = getLegalDocument('STYLE_AI_SUMMARY')
+  legal.configureLegalAccount(() => ({ id: 'account-a', status: 'ACTIVE' }))
+  legal.rememberLegalConsent({ id: 'receipt-ai', scene: document.scene, documentId: document.id, version: document.version, contentHash: document.contentHash, serviceContextHash: 'a'.repeat(64), accepted: true, adultConfirmed: true, dataProcessingConfirmed: true, clientPlatform: 'web', subjectId: 'account-a', subjectType: 'account', acceptedAt: new Date().toISOString(), recordMode: 'server', operatorName: '测试运营主体', contact: 'test@example.invalid', aiProviderName: 'DeepSeek', aiProviderContact: 'provider@example.invalid', aiDataRegion: 'CN' })
+}
 
 describe('模式、凭证和助手请求', () => {
   it('Cloud显式登录才保存恢复标记，退出同时清除会话与未完成验证标记', async () => {
@@ -129,23 +138,34 @@ describe('模式、凭证和助手请求', () => {
     await pending
     expect(api.hasSession()).toBe(false)
   })
+  it('正式公示缺失或加载失败时不能记录同意，支持下次重新检查', async () =>
+  {
+    const api = await import('./api')
+    request.mockResolvedValueOnce({ statusCode: 200, data: { success: true, data: { ready: true, serviceContextHash: 'a'.repeat(64), recordMode: 'server', operatorName: '', contact: '', aiReady: true, aiProviderName: 'DeepSeek', aiProviderContact: '', aiDataRegion: 'CN' } } })
+    expect(await api.getLegalServiceStatus()).toMatchObject({ ready: false, aiReady: false })
+    request.mockRejectedValueOnce(new Error('status unavailable'))
+    await expect(api.getLegalServiceStatus()).rejects.toThrow('status unavailable')
+    request.mockResolvedValueOnce({ statusCode: 200, data: { success: true, data: { ready: true, serviceContextHash: 'a'.repeat(64), recordMode: 'server', operatorName: '测试运营主体', contact: 'test@example.invalid', aiReady: false, aiProviderName: '', aiProviderContact: '', aiDataRegion: '' } } })
+    expect(await api.getLegalServiceStatus()).toMatchObject({ ready: true, aiReady: false })
+    expect(request).toHaveBeenCalledTimes(3)
+  })
   it('用户未选AI时仅使用本地规则', async () => {
     const api = await import('./api')
     expect((await api.parseAssistantDemand('大学城毕业照', demoConfig, false)).source).toBe('rules')
     expect(request).not.toHaveBeenCalled()
   })
-  it('demo选AI可连接独立网关，仅发送需求和地区标签', async () => {
+  it('demo不发送远程AI需求，可继续本地整理', async () =>
+  {
     vi.stubEnv('VITE_DATA_MODE', 'demo')
     const api = await import('./api')
-    request.mockResolvedValueOnce({ statusCode: 200, data: { success: true, data: { source: 'ai', demand: {}, questions: [] } } })
-    await api.parseAssistantDemand('大学城毕业照', demoConfig, true)
-    expect(request.mock.calls[0]?.[0]).toMatchObject({ url: 'http://localhost:3001/api/assistant/parse', data: { text: '大学城毕业照', useAi: true } })
-    expect(Object.keys(request.mock.calls[0]?.[0].data.config)).toEqual(['areas', 'styleTags', 'sceneTags'])
+    await expect(api.parseAssistantDemand('大学城毕业照', demoConfig, true)).rejects.toThrow('本机演示')
+    expect(request).not.toHaveBeenCalled()
   })
   it('助手失败可降级继续编辑与匹配', async () => {
     const api = await import('./api')
     request.mockRejectedValueOnce(new Error('offline'))
-    const result = await api.parseAssistantDemand('大学城毕业照', demoConfig, true)
+    await prepareAiConsent()
+    const result = await api.parseAssistantDemand('大学城毕业照', demoConfig, true, 'receipt-ai')
     expect(result.source).toBe('rules')
     expect(result.demand.scene).toBe('毕业照')
     expect(result.notice).toContain('已切换')
@@ -268,7 +288,8 @@ describe('请求合并、写入边界和有界等待', () => {
     vi.stubEnv('VITE_DATA_MODE', 'cloud'); vi.stubEnv('VITE_CLOUDBASE_ENV_ID', 'test-env')
     vi.stubGlobal('wx', { cloud: { callFunction: vi.fn().mockReturnValue(new Promise(() => {})) } })
     const api = await import('./api')
-    const pending = api.parseAssistantDemand('大学城毕业照', demoConfig, true)
+    await prepareAiConsent()
+    const pending = api.parseAssistantDemand('大学城毕业照', demoConfig, true, 'receipt-ai')
     await vi.advanceTimersByTimeAsync(35_000)
     const result = await pending
     expect(result.source).toBe('rules')

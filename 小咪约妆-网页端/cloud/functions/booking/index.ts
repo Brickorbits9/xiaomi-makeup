@@ -4,6 +4,7 @@ import { listAll, withId } from '../../repositories/collections'
 import { notify } from '../../shared/notifications'
 import { expirePendingBookings } from '../../shared/bookingExpiry'
 import { AppError, createMain, currentUser, db, requireVerifiedIdentity, stringField, type CloudUser } from '../../shared/runtime'
+import { requireLegalService, useLegalConsent } from '../../shared/legalConsent'
 import { newId, releaseSlot, reserveSlot } from '../../shared/schedule'
 import { recordMetric } from '../../shared/analytics'
 import { hasVerifiedEmail, hasVerifiedIdentity, hasVerifiedPhone } from '../../shared/accountRole'
@@ -20,6 +21,7 @@ export const main = createMain(async (action, payload) => {
   }
   requireVerifiedIdentity(user)
   if (action === 'create') {
+    requireLegalService('BOOKING_SERVICE')
     const input = validated(() => normalizeBookingInput(payload))
     await expirePendingBookings({ artistId: input.artistId })
     const createdAt = new Date().toISOString()
@@ -49,6 +51,7 @@ export const main = createMain(async (action, payload) => {
       await ownerRef.update({ data: { reservationRevision: db.command.inc(1) } })
       await consumerRef.update({ data: { reservationRevision: db.command.inc(1) } })
       await transaction.collection('artistProfiles').doc(input.artistId).update({ data: { reservationRevision: db.command.inc(1) } })
+      await useLegalConsent(input.consentReceiptId, 'BOOKING_SERVICE', user.id, { transaction, bookingId: id })
       await reserveSlot(transaction, profile.id, { id, startAt: input.startAt, endAt: input.endAt, kind: 'booking' })
       const booking: Booking = { ...input, ...createBookingFeeSnapshot(service, input.people), id, consumerId: user.id, publisherUserId: profile.userId, artistName: profile.displayName, serviceName: service.name, referencePrice: service.referencePrice, priceUnit: service.priceUnit, contactPhone: hasVerifiedPhone(consumer) ? consumer.phone! : '', ...(hasVerifiedEmail(consumer) ? { contactEmail: consumer.email! } : {}), status: BookingStatus.REQUESTED, expiresAt: new Date(Math.min(Date.parse(createdAt) + 24 * 3600_000, Date.parse(input.startAt))).toISOString(), createdAt, updatedAt: createdAt }
       await transaction.collection('bookings').doc(id).set({ data: booking as unknown as Record<string, unknown> })
@@ -77,6 +80,7 @@ export const main = createMain(async (action, payload) => {
       await actorRef.update({ data: { reservationRevision: db.command.inc(1) } })
       validated(() => assertBookingTransition(item, status, actor))
       if (status === BookingStatus.CONFIRMED) {
+        await useLegalConsent(payload.consentReceiptId, 'BOOKING_SERVICE', user.id, { transaction, bookingId: id })
         const profileRef = transaction.collection('artistProfiles').doc(item.artistId)
         const profile = (await profileRef.get()).data as ArtistProfile
         const consumerRef = transaction.collection('users').doc(item.consumerId)
@@ -93,11 +97,11 @@ export const main = createMain(async (action, payload) => {
       }
       if (!isBlockingBooking(status)) await releaseSlot(transaction, item.artistId, item)
       const updatedAt = new Date().toISOString()
-      await ref.update({ data: { status, statusReason: reason, updatedAt } })
+      await ref.update({ data: { status, statusReason: reason, updatedAt, ...(status === BookingStatus.CONFIRMED ? { providerConsentReceiptId: payload.consentReceiptId } : {}) } })
       const labels: Record<BookingStatus, string> = { REQUESTED: '等待确认', CONFIRMED: '预约已确认', DECLINED: '预约未被接收', CANCELLED: '预约已取消', COMPLETED: '服务已完成' }
       const recipient = actor === 'consumer' ? item.publisherUserId : item.consumerId
       await notify(transaction, { userId: recipient, bookingId: id, kind: 'BOOKING_STATUS', title: labels[status], body: `${item.artistName} · ${item.serviceName}${reason ? `。${reason}` : '，请查看预约详情。'}` })
-      return { ...withId(item), status, statusReason: reason, updatedAt }
+      return { ...withId(item), status, statusReason: reason, updatedAt, ...(status === BookingStatus.CONFIRMED ? { providerConsentReceiptId: String(payload.consentReceiptId) } : {}) }
     })
     if (result.status === BookingStatus.CONFIRMED) await recordMetric('booking_confirmed', user.id, result.id)
     if (result.status === BookingStatus.COMPLETED) await recordMetric('booking_completed', user.id, result.id)

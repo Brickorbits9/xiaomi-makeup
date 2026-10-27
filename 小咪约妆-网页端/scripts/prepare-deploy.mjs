@@ -3,13 +3,22 @@ import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = resolve(fileURLToPath(new URL('..', import.meta.url)))
-let envId = process.env.CLOUDBASE_ENV_ID || process.env.VITE_CLOUDBASE_ENV_ID || ''
-try {
-  const file = await readFile(resolve(root, '.env.web.local'), 'utf8')
-  if (!envId) envId = file.match(/^VITE_CLOUDBASE_ENV_ID=(.*)$/m)?.[1].trim() || ''
-} catch (error) { if (error.code !== 'ENOENT') throw error }
+const exampleOnly = process.argv.includes('--example')
+let envId = exampleOnly ? '' : process.env.CLOUDBASE_ENV_ID || process.env.VITE_CLOUDBASE_ENV_ID || ''
+if (!exampleOnly)
+{
+  try
+  {
+    const file = await readFile(resolve(root, '.env.web.local'), 'utf8')
+    if (!envId) envId = file.match(/^VITE_CLOUDBASE_ENV_ID=(.*)$/m)?.[1].trim() || ''
+  }
+  catch (error)
+  {
+    if (error.code !== 'ENOENT') throw error
+  }
+}
 if (envId && !/^[a-zA-Z0-9_-]{3,100}$/.test(envId)) throw new Error('云环境 ID 格式不正确。')
-const names = ['auth', 'public', 'publisher', 'feedback', 'admin', 'assistant', 'booking', 'calendar', 'customer', 'notification', 'operations', 'reminder', 'analytics', 'favorites']
+const names = ['auth', 'legal', 'public', 'publisher', 'feedback', 'admin', 'assistant', 'booking', 'calendar', 'customer', 'notification', 'operations', 'reminder', 'analytics', 'favorites']
 const functions = []
 for (const name of names) {
   let triggers

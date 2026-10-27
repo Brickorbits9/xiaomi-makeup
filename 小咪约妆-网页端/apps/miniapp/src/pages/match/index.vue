@@ -6,12 +6,12 @@ import { isRegistered } from '@/utils/authAccess'
 
 import PageIntro from '@/components/PageIntro.vue'
 import { computed, reactive, ref, watch } from 'vue'
-import { onLoad } from '@dcloudio/uni-app'
+import { onHide, onLoad } from '@dcloudio/uni-app'
 import { buildMakeupSchedule, rankMakeupCandidates, rankMakeupScheduleCandidates, bookingCalendarDate, toBookingInstant } from '@makeup-tool/validation'
 import { bookingTime } from '@/components/bookingPresentation'
 import { captureAccountDraftSession, useAccountDraftReset } from '@/utils/accountDraft'
 import { saveConfirmedDemand, type DemandSelection } from '@/utils/demandHandoff'
-import type { AssistantStatus, DemandParseResult, MakeupDemand, MatchFeedbackReason, PublicAvailabilitySnapshot } from '@makeup-tool/contracts'
+import type { AssistantStatus, DemandParseResult, LegalConsentReceipt, MakeupDemand, MatchFeedbackReason, PublicAvailabilitySnapshot } from '@makeup-tool/contracts'
 import EmptyState from '@/components/EmptyState.vue'
 import MakeupToolButton from '@/components/MakeupToolButton.vue'
 import MakeupToolHeader from '@/components/MakeupToolHeader.vue'
@@ -19,13 +19,19 @@ import XiamiIcon from '@/components/XiamiIcon.vue'
 import CampusAreaPicker from '@/components/CampusAreaPicker.vue'
 import MatchCandidateCard from '@/components/MatchCandidateCard.vue'
 import GenderProfileNotice from '@/components/GenderProfileNotice.vue'
-import { getAssistantStatus, runtimeConfig } from '@/services/api'
+import LegalConsentDialog from '@/components/LegalConsentDialog.vue'
+import { assertActiveLegalConsent, getAssistantStatus, runtimeConfig, withdrawLegalConsent } from '@/services/api'
 import { useMakeupToolStore } from '@/stores/makeupTool'
 import { navigate } from '@/utils/navigation'
 
 const store = useMakeupToolStore()
 const text = ref('')
 const useAi = ref(false)
+const legalOpen = ref(false)
+const aiReceipt = ref<LegalConsentReceipt>()
+const pendingParse = ref(false)
+const pendingWithdrawal = ref('')
+const withdrawing = ref(false)
 const showDemand = ref(false)
 const showDetails = ref(false)
 const showAssistantInfo = ref(false)
@@ -114,6 +120,21 @@ useAccountDraftReset(() => store.account, () =>
   availabilityError.value = ''
   feedbackSelections.value = {}
   contactSelections.value = {}
+  useAi.value = false
+  legalOpen.value = false
+  aiReceipt.value = undefined
+  pendingParse.value = false
+  pendingWithdrawal.value = ''
+  withdrawing.value = false
+})
+onHide(() =>
+{
+  parseRevision++
+  parsing.value = false
+  useAi.value = false
+  legalOpen.value = false
+  aiReceipt.value = undefined
+  pendingParse.value = false
 })
 onLoad((query) =>
 {
@@ -140,10 +161,83 @@ async function loadAssistantStatus() {
   catch { statusError.value = true; status.value = { configured: false, mode: 'rules' }; useAi.value = false }
   finally { statusLoading.value = false }
 }
-function toggleAi() { if (status.value.configured && !parsing.value) useAi.value = !useAi.value }
+function toggleAi()
+{
+  if (parsing.value || withdrawing.value) return
+  if (useAi.value)
+  {
+    useAi.value = false
+    return
+  }
+  pendingParse.value = false
+  legalOpen.value = true
+}
+function cancelLegalConsent()
+{
+  legalOpen.value = false
+  pendingParse.value = false
+  useAi.value = false
+  notice.value = '未启用远程 AI，可继续本地整理或直接填写需求卡。'
+}
+async function acceptAiConsent(receipt: LegalConsentReceipt)
+{
+  if (!legalOpen.value || receipt.scene !== 'STYLE_AI_SUMMARY' || !isRegistered()) return
+  const shouldParse = pendingParse.value
+  legalOpen.value = false
+  pendingParse.value = false
+  aiReceipt.value = receipt
+  useAi.value = true
+  if (shouldParse) await parse()
+}
+async function withdrawAiConsent()
+{
+  if (withdrawing.value) return
+  const id = pendingWithdrawal.value || aiReceipt.value?.id
+  if (!id) return
+  parseRevision++
+  useAi.value = false
+  aiReceipt.value = undefined
+  parsing.value = false
+  parsed.value = undefined
+  confirmed.value = false
+  Object.assign(demand, emptyDemand(), { date: undefined, finishTime: undefined, budgetPerPerson: undefined, needsHair: undefined, onSite: undefined })
+  text.value = ''
+  pendingWithdrawal.value = id
+  const isCurrent = captureAccountDraftSession(store)
+  withdrawing.value = true
+  try
+  {
+    await withdrawLegalConsent(id)
+    if (!isCurrent()) return
+    pendingWithdrawal.value = ''
+    notice.value = '已撤回本次远程 AI 授权并清除需求文字与结果。'
+  }
+  catch (cause)
+  {
+    if (isCurrent()) notice.value = `已停止后续 AI 处理；${cause instanceof Error ? cause.message : '撤回记录暂未更新'}，请重试。`
+  }
+  finally
+  {
+    if (isCurrent()) withdrawing.value = false
+  }
+}
 async function parse() {
-  if (parsing.value) return
+  if (parsing.value || withdrawing.value) return
   if (!text.value.trim()) { uni.showToast({ title: '请先写下你的妆造需求', icon: 'none' }); return }
+  if (useAi.value)
+  {
+    try
+    {
+      assertActiveLegalConsent(aiReceipt.value?.id, 'STYLE_AI_SUMMARY')
+    }
+    catch
+    {
+      useAi.value = false
+      pendingParse.value = true
+      legalOpen.value = true
+      return
+    }
+  }
   const isCurrent = captureAccountDraftSession(store)
   const revision = ++parseRevision
   parsing.value = true
@@ -154,7 +248,7 @@ async function parse() {
   feedbackSelections.value = {}
   contactSelections.value = {}
   try {
-    const result = await store.parseMatchDemand(text.value.trim(), useAi.value && status.value.configured)
+    const result = await store.parseMatchDemand(text.value.trim(), useAi.value, useAi.value ? aiReceipt.value?.id : undefined)
     if (!isCurrent() || revision !== parseRevision) return
     Object.assign(demand, emptyDemand(), { budgetPerPerson: undefined, date: undefined, finishTime: undefined, needsHair: undefined, onSite: undefined }, result.demand)
     parsed.value = result
@@ -240,11 +334,12 @@ function clearFeedback() {
       <text class="field-label">说说这次的需求</text>
       <RegisteredInputGuard kind="textarea"><textarea v-model="text" class="textarea" aria-label="妆造需求，最多500字" :disabled="!isRegistered() || (parsing)" maxlength="500" placeholder="例如：周六毕业照，3 人，每人 300 元，想要自然妆和简单发型。"/></RegisteredInputGuard>
       <text class="text-counter">{{ text.length }}/500</text>
-      <label class="ai-consent" :class="{ 'ai-consent--disabled': !status.configured }" @tap="registeredUiAction(toggleAi, $event)"><RegisteredInputGuard kind="checkbox"><checkbox :checked="useAi" :disabled="!isRegistered() || (!status.configured || parsing)" color="#AA566F"/></RegisteredInputGuard><view><text>用 DeepSeek 整理需求</text><text>可选 · 默认本地整理</text></view></label>
-      <button class="assistant-info-toggle" @tap="registeredUiAction(() => { showAssistantInfo = !showAssistantInfo })">了解需求整理与隐私 <XiamiIcon name="chevron-down" :size="14"/></button><view v-if="showAssistantInfo" class="assistant-info"><text>主动勾选后，将本次需求文字与公开的地区、风格和场景选项发送给 DeepSeek，不附带化妆师联系方式。连接失败时改用本地规则，需求卡仍可编辑。请勿填写敏感信息。</text><view class="assistant-status"><BrandLoading v-if="statusLoading" variant="inline" label="正在检查 AI 服务" /><text v-else>{{ status.configured ? 'AI 可用 · 由你选择是否使用' : statusError ? 'AI 状态暂不可用 · 仍可本地整理与匹配' : '当前使用本地规则 · 可直接编辑需求卡' }}</text><button v-if="!statusLoading" :disabled="isRegistered() && (parsing)" @tap="registeredUiAction(loadAssistantStatus, $event)">{{ statusError ? '重试' : '重新检查' }}</button></view></view>
+      <button class="ai-consent" role="checkbox" :aria-checked="useAi" :disabled="isRegistered() && (parsing || withdrawing)" @tap="registeredUiAction(toggleAi, $event)"><view class="ai-consent__check" :class="{ 'ai-consent__check--selected': useAi }" aria-hidden="true"><XiamiIcon v-if="useAi" name="check" tone="white" :size="14" /></view><view><text>单独授权 AI 整理需求</text><text>可选 · 默认本地整理</text></view></button>
+      <button class="assistant-info-toggle" @tap="registeredUiAction(() => { showAssistantInfo = !showAssistantInfo })">了解需求整理与隐私 <XiamiIcon name="chevron-down" :size="14"/></button><view v-if="showAssistantInfo" class="assistant-info"><text>仅在你逐项确认远程 AI 协议、运营及 AI 处理信息完成公示并成功记录本次同意后，才将需求文字与公开地区、风格和场景选项发送给服务端及已披露的 AI 处理方。不要填写身份、联系方式或健康等敏感资料。拒绝后仍可本地整理与匹配。</text><view class="assistant-status"><BrandLoading v-if="statusLoading" variant="inline" label="正在检查 AI 服务" /><text v-else>{{ status.configured ? 'AI 可用 · 由你选择是否使用' : statusError ? 'AI 状态暂不可用 · 仍可本地整理与匹配' : '当前使用本地规则 · 可直接编辑需求卡' }}</text><button v-if="!statusLoading" :disabled="isRegistered() && (parsing)" @tap="registeredUiAction(loadAssistantStatus, $event)">{{ statusError ? '重试' : '重新检查' }}</button></view></view>
       <MakeupToolButton :loading="parsing" loading-label="正在整理妆造需求" @tap="registeredUiAction(parse, $event)">整理需求</MakeupToolButton>
-      <text v-if="parsed" class="source-note">{{ parsed.source === 'ai' ? '本次文字由 DeepSeek 辅助整理；请核对结果。' : '本次文字使用本地规则整理；请核对或补充结果。' }}</text>
+      <text v-if="parsed" class="source-note">{{ parsed.source === 'ai' ? 'AI生成需求摘要 · DeepSeek，请核对结果。' : '本次文字使用本地规则整理；请核对或补充结果。' }}</text>
       <text v-if="notice" class="parse-notice">{{ notice }}</text>
+      <MakeupToolButton v-if="aiReceipt || pendingWithdrawal" variant="text" :loading="withdrawing" loading-label="正在记录撤回" @tap="registeredUiAction(withdrawAiConsent, $event)">{{ pendingWithdrawal ? '重试记录撤回' : '撤回 AI 授权并清除本次需求' }}</MakeupToolButton>
       <view v-if="parsed?.questions.length" class="parse-questions"><text>整理时发现以下内容需要核对：</text><text v-for="question in parsed.questions" :key="question">· {{ question }}</text></view>
     </view>
 
@@ -273,10 +368,13 @@ function clearFeedback() {
     </view>
 
     <button class="feedback-toggle" @tap="registeredUiAction(() => { showFeedback = !showFeedback })"><text>本机匹配反馈</text><XiamiIcon :name="showFeedback ? 'close' : 'chevron-down'" :size="16"/></button><view v-if="showFeedback" class="feedback-summary surface"><view class="card-heading"><text>本机匹配反馈</text><text>仅为本地使用记录；不代表全站经营数据</text></view><view class="feedback-summary__numbers"><view><text>{{ summary.sessions }}</text><text>反馈会话</text></view><view><text>{{ summary.suitable }}</text><text>合适</text></view><view><text>{{ summary.unsuitable }}</text><text>不合适</text></view><view><text>{{ summary.contactIntent }}</text><text>联系意向</text></view></view><button @tap="registeredUiAction(clearFeedback, $event)">清除本地匹配反馈</button></view>
+    <LegalConsentDialog v-if="legalOpen" scene="STYLE_AI_SUMMARY" cancel-label="不用 AI，继续本地整理" @accept="registeredUiAction(acceptAiConsent, $event)" @cancel="cancelLegalConsent" />
   </view>
 </template>
 
 <style scoped lang="scss">
+.ai-consent__check { width: 20px; height: 20px; flex: none; display: flex; align-items: center; justify-content: center; border: 1px solid var(--makeup-secondary); border-radius: 4px; }
+.ai-consent__check--selected { border-color: var(--makeup-primary); background: var(--makeup-primary); }
 .schedule-draft { margin: 20rpx 0; padding: 24rpx 0; border-top: 1rpx solid var(--makeup-border); border-bottom: 1rpx solid var(--makeup-border); color: var(--makeup-secondary); font-size: 14px; line-height: 1.65; }
 .draft-assignments > view { margin-top: 16rpx; padding: 18rpx; background: var(--makeup-soft); }
 .draft-assignments text { display: block; }
@@ -334,7 +432,7 @@ function clearFeedback() {
 .intro__title { font-size: 21px; }
 .demand-input { padding: 24rpx; border-radius: 12rpx; }
 .demand-input .textarea { min-height: 236rpx; font-size: 15px; line-height: 1.6; }
-.ai-consent { margin: 20rpx 0 0; }
+.ai-consent { width: 100%; min-height: 48px; margin: 20rpx 0 0; padding: 12px 0; background: transparent; color: var(--makeup-text); text-align: left; line-height: 1.5; }
 .ai-consent > view { font-size: 15px; }
 .ai-consent > view text:last-child { font-size: 13px; }
 .assistant-info-toggle { min-height: 88rpx; margin: 0 0 14rpx; padding: 0; display: flex; align-items: center; gap: 8rpx; background: transparent; color: var(--makeup-secondary); text-align: left; font-size: 13px; }

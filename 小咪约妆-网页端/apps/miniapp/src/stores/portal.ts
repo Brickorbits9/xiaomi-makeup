@@ -16,6 +16,7 @@ interface DemoData { accounts: ManagedAccount[]; bookings: Booking[]; blocks: Av
 
 export function createPortalState(context: Context) {
   const account = ref<SessionUser | null>(null)
+  api.configureLegalAccount(() => account.value)
   const portalRole = ref<PortalRole>('consumer')
   const bookings = ref<Booking[]>([])
   const availability = ref<AvailabilityBlock[]>([])
@@ -161,6 +162,7 @@ export function createPortalState(context: Context) {
   async function createBooking(value: BookingInput) {
     expireRequests()
     const user = assertAccount(), input = normalizeBookingInput(value)
+    if (api.runtimeConfig.isDemo) api.assertActiveLegalConsent(input.consentReceiptId, 'BOOKING_SERVICE')
     if (!isGender(user.personalProfile?.gender)) throw new Error('预约前请先在个人资料中选择本人性别（男 / 女）')
     if (!api.runtimeConfig.isDemo) { const generation = getSessionGeneration(), result = await api.sendBooking(input); requireCurrentSession(generation); await loadBookings('consumer'); return result }
     ensureDemoAccounts()
@@ -178,13 +180,15 @@ export function createPortalState(context: Context) {
     if (service.durationMinutes && Date.parse(input.endAt) - Date.parse(input.startAt) < service.durationMinutes * 60_000) throw new Error('预约时长短于该服务参考时长')
     if (data.bookings.some((item) => item.artistId === artist.id && isBlockingBooking(item.status) && bookingOverlaps(item, input)) || data.blocks.some((item) => item.artistId === artist.id && bookingOverlaps(item, input))) throw new Error('该时间已被占用，请选择其他时间')
     const result: Booking = { ...input, ...createBookingFeeSnapshot(service, input.people), id: id('booking'), consumerId: user.id, publisherUserId: artist.userId, artistName: artist.displayName, serviceName: service.name, referencePrice: service.referencePrice, priceUnit: service.priceUnit, contactPhone: user.phoneBound ? '13800000000' : '', ...(user.emailBound ? { contactEmail: `${user.id}@example.invalid` } : {}), status: BookingStatus.REQUESTED, expiresAt: new Date(Math.min(Date.now() + 86400_000, Date.parse(input.startAt))).toISOString(), createdAt: now(), updatedAt: now() }
+    api.bindDemoLegalConsentBooking(input.consentReceiptId, result.id)
     data.bookings.push(result); pushNotification(artist.userId, 'BOOKING_NEW', '收到新的预约申请', `${input.consumerName}申请预约${service.name}，请核对时间并处理。`, { bookingId: result.id }); persistPortal(); await loadBookings('consumer'); return clone(result)
   }
-  async function updateBooking(bookingId: string, status: BookingStatus, reason = '') {
+  async function updateBooking(bookingId: string, status: BookingStatus, reason = '', consentReceiptId?: string) {
     expireRequests()
     const user = assertAccount()
     if (status === BookingStatus.CONFIRMED && !isGender(user.personalProfile?.gender)) throw new Error('接约前请先在个人资料中选择本人性别（男 / 女）')
-    if (!api.runtimeConfig.isDemo) { const generation = getSessionGeneration(), result = await api.changeBooking(bookingId, status, reason); requireCurrentSession(generation); await loadBookings(); return result }
+    if (status === BookingStatus.CONFIRMED && api.runtimeConfig.isDemo) api.assertActiveLegalConsent(consentReceiptId, 'BOOKING_SERVICE')
+    if (!api.runtimeConfig.isDemo) { const generation = getSessionGeneration(), result = await api.changeBooking(bookingId, status, reason, consentReceiptId); requireCurrentSession(generation); await loadBookings(); return result }
     const item = data.bookings.find((booking) => booking.id === bookingId)
     if (!item || ![item.consumerId, item.publisherUserId].includes(user.id)) throw new Error('预约不存在或无权处理')
     const actor = item.publisherUserId === user.id && portalRole.value === 'artist' ? 'artist' : 'consumer'
@@ -201,6 +205,11 @@ export function createPortalState(context: Context) {
     }
     if (reason.length > 200) throw new Error('处理说明不可超过200字')
     if ([BookingStatus.DECLINED, BookingStatus.CANCELLED].includes(status) && reason.trim().length < 2) throw new Error('请填写取消或拒绝的原因')
+    if (status === BookingStatus.CONFIRMED)
+    {
+      api.bindDemoLegalConsentBooking(consentReceiptId, item.id)
+      item.providerConsentReceiptId = consentReceiptId
+    }
     Object.assign(item, { status, statusReason: reason.trim(), updatedAt: now() })
     const labels = { CONFIRMED: '已确认', DECLINED: '未接受', CANCELLED: '已取消', COMPLETED: '已完成', REQUESTED: '待确认' }
     pushNotification(actor === 'artist' ? item.consumerId : item.publisherUserId, 'BOOKING_STATUS', `预约${labels[status]}`, `${item.artistName} · ${item.serviceName}。请在预约列表查看详情。`, { bookingId }); persistPortal(); await loadBookings(); return clone(item)

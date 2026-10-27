@@ -110,3 +110,6 @@ export function requireAdmin(role: UserRole, status: AccountStatus): void {
 
 export * from './serviceFees.js'
 export * from './bookingDemand.js'
+
+export * from './legalConsent.js'
+export * from './legalDocuments.js'

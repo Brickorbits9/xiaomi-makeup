@@ -9,7 +9,7 @@ const api = vi.hoisted(() => ({
   clearSession: vi.fn(), setSessionInvalidationHandler: vi.fn(), hasPendingPhoneVerification: vi.fn(), setPendingPhoneVerification: vi.fn(), hasSession: vi.fn(), getAccount: vi.fn(), bindAccountPhone: vi.fn(),
   getModerationQueue: vi.fn(), loginConsumer: vi.fn(), loginPublisher: vi.fn(), getPublisherProfile: vi.fn(), getPublisherWorks: vi.fn(),
 }))
-vi.mock('@/services/api', () => api)
+vi.mock('@/services/api', async () => ({ ...(await vi.importActual<typeof import('@/services/legalConsent')>('@/services/legalConsent')), ...api }))
 const at = '2026-10-11T00:00:00.000Z'
 const user = (role = UserRole.CONSUMER, phoneBound = true): SessionUser => ({ id: 'verified-account', role, phoneBound, status: AccountStatus.ACTIVE, createdAt: at })
 let storage: Map<string, unknown>

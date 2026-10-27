@@ -8,8 +8,10 @@ import { ArtistProfileModel, ModerationActionModel, UserModel, WorkModel, AppCon
 import { AvailabilityModel, BookingModel, ClientRecordModel, NotificationModel, ReminderGrantModel, ScheduleSlotModel } from '../models/Portal.js'
 import { accountView } from './auth.js'
 import { exchangeWechatPhoneCode, reminderSettings } from '../services/wechat.js'
+import { legalServiceStatus } from '../services/legalConsent.js'
+import { LegalConsentModel } from '../models/LegalConsent.js'
 import { env } from '../config/env.js'
-import { bookingCalendarDate, toBookingInstant, validateBooking } from '@makeup-tool/validation'
+import { getLegalDocument, bookingCalendarDate, toBookingInstant, validateBooking } from '@makeup-tool/validation'
 
 vi.mock('../services/wechat.js', async (original) => { const actual = await original<typeof import('../services/wechat.js')>(); return { ...actual, exchangeWechatPhoneCode: vi.fn(async () => '13812345678'), reminderSettings: vi.fn(() => actual.reminderSettings()) } })
 const consumerId = new Types.ObjectId(), publisherId = new Types.ObjectId(), artistId = new Types.ObjectId(), bookingId = new Types.ObjectId()
@@ -24,11 +26,16 @@ const token = issueToken({ sub: String(consumerId), kind: 'user', role: 'CONSUME
 function query<T>(value: T) { const ref = { select: () => ref, sort: () => ref, limit: () => ref, session: () => ref, lean: async () => value, then: (resolve: (value: T) => unknown, reject?: (error: unknown) => unknown) => Promise.resolve(value).then(resolve, reject) }; return ref }
 function auth(role = 'CONSUMER', bound = true) { vi.spyOn(UserModel, 'findById').mockImplementation((id) => query({ _id: id, role: String(id) === String(publisherId) ? 'PUBLISHER' : role, status: 'ACTIVE', phone: '13812345678', ...(bound ? { phoneVerifiedAt: now } : {}), createdAt: now, personalProfile: { gender: 'female' }, openid: 'not-public-openid' }) as never) }
 function transaction() { vi.spyOn(mongoose.connection, 'transaction').mockImplementation(async (work) => work({} as never) as never) }
-const form = () => ({ artistId: String(artistId), serviceId: 'service', consumerName: '测试用户', startAt: tomorrow.toISOString(), endAt: end.toISOString(), people: 1, location: '大学城摄影棚', notes: '已通过微信沟通', contactConfirmed: true, archiveConsent: false })
-async function request(path: string, data?: unknown, method = 'GET', bearer = token) { const response = await fetch(`${base}${path}`, { method, headers: { ...(bearer ? { authorization: `Bearer ${bearer}` } : {}), ...(data === undefined ? {} : { 'content-type': 'application/json' }) }, ...(data === undefined ? {} : { body: JSON.stringify(data) }) }); return { status: response.status, body: await response.json() as { success: boolean; data: Record<string, unknown> | Array<Record<string, unknown>>; error?: { code: string } } } }
+const form = () => ({ consentReceiptId: 'consumer-fixture-consent', artistId: String(artistId), serviceId: 'service', consumerName: '测试用户', startAt: tomorrow.toISOString(), endAt: end.toISOString(), people: 1, location: '大学城摄影棚', notes: '已通过微信沟通', contactConfirmed: true, archiveConsent: false })
+async function request(path: string, data?: unknown, method = 'GET', bearer = token) { if (data && typeof data === 'object' && (data as { status?: string }).status === 'CONFIRMED') data = { ...data, consentReceiptId: 'provider-fixture-consent' }; const response = await fetch(`${base}${path}`, { method, headers: { ...(bearer ? { authorization: `Bearer ${bearer}` } : {}), ...(data === undefined ? {} : { 'content-type': 'application/json' }) }, ...(data === undefined ? {} : { body: JSON.stringify(data) }) }); return { status: response.status, body: await response.json() as { success: boolean; data: Record<string, unknown> | Array<Record<string, unknown>>; error?: { code: string } } } }
 beforeAll(async () => { server = createApp().listen(0, '127.0.0.1'); await new Promise<void>((resolve) => server.once('listening', resolve)); base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api` })
 afterEach(() => { vi.restoreAllMocks(); vi.mocked(reminderSettings).mockReset(); vi.mocked(reminderSettings).mockReturnValue({ enabled: false, templateId: '' }) })
-beforeEach(() => { vi.spyOn(AppConfigModel, 'findOne').mockReturnValue(query({ areas: [{ id: 'sysu-zhuhai', enabled: true }] }) as never); env.adminPhones = new Set(['13800000009']); env.adminOpenids = new Set() })
+function legalReceipt(id: unknown)
+{
+  const document = getLegalDocument('BOOKING_SERVICE')
+  return { id: String(id), scene: document.scene, documentId: document.id, version: document.version, contentHash: document.contentHash, serviceContextHash: legalServiceStatus().serviceContextHash, accepted: true, adultConfirmed: true, dataProcessingConfirmed: true, clientPlatform: 'web', subjectId: String(id).startsWith('provider-') ? String(publisherId) : String(consumerId), subjectType: 'account', acceptedAt: now.toISOString(), recordMode: 'server', operatorName: '测试运营主体', contact: 'test@example.test' }
+}
+beforeEach(() => { env.LEGAL_OPERATOR_NAME = '测试运营主体'; env.LEGAL_CONTACT = 'test@example.test'; vi.spyOn(LegalConsentModel, 'findById').mockImplementation(id => query(legalReceipt(id)) as never); vi.spyOn(LegalConsentModel, 'findOneAndUpdate').mockImplementation((filter, update) => query({ ...legalReceipt((filter as unknown as { _id: string })._id), ...(update as { $set?: object }).$set }) as never); vi.spyOn(AppConfigModel, 'findOne').mockReturnValue(query({ areas: [{ id: 'sysu-zhuhai', enabled: true }] }) as never); env.adminPhones = new Set(['13800000009']); env.adminOpenids = new Set() })
 afterAll(async () => { await new Promise<void>((resolve) => server.close(() => resolve())) })
 
 describe('Three-portal REST authorization and scheduling', () => {

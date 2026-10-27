@@ -53,6 +53,8 @@ export interface IBooking {
   feeEstimate?: ServiceFeeEstimate | null
   paymentStatus?: 'NOT_ENABLED'
   demandSnapshot?: MakeupDemand
+  consentReceiptId?: string
+  providerConsentReceiptId?: string
 }
 const bookingSchema = new Schema<IBooking>({
   artistId: { type: Schema.Types.ObjectId, ref: 'ArtistProfile', required: true, index: true }, consumerId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true }, publisherUserId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
@@ -64,6 +66,8 @@ const bookingSchema = new Schema<IBooking>({
   feeEstimate: { type: feeEstimateSchema, default: null },
   paymentStatus: { type: String, enum: ['NOT_ENABLED'] },
   demandSnapshot: demandSnapshotSchema,
+  consentReceiptId: String,
+  providerConsentReceiptId: String,
 }, { timestamps: true, versionKey: false })
 bookingSchema.index({ publisherUserId: 1, startAt: 1, status: 1 })
 bookingSchema.index({ consumerId: 1, startAt: -1 })

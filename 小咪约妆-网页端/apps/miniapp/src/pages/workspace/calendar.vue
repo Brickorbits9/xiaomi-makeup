@@ -8,7 +8,9 @@ import { isRegistered } from '@/utils/authAccess'
 
 import PageIntro from '@/components/PageIntro.vue'
 import { computed, reactive, ref } from 'vue'
-import { BookingStatus, UserRole } from '@makeup-tool/contracts'
+import { type LegalConsentReceipt, BookingStatus, UserRole } from '@makeup-tool/contracts'
+import LegalConsentDialog from '@/components/LegalConsentDialog.vue'
+import { onHide } from '@dcloudio/uni-app'
 import BookingCard from '@/components/BookingCard.vue'
 import GenderProfileNotice from '@/components/GenderProfileNotice.vue'
 import { isGender } from '@makeup-tool/validation'
@@ -28,6 +30,9 @@ const confirmAction = useConfirmedAction(store)
 const day = ref(localDate(new Date()))
 const loading = ref(false)
 const busyId = ref('')
+const legalBookingId = ref('')
+useAccountDraftReset(() => store.account, () => { legalBookingId.value = '' })
+onHide(() => { legalBookingId.value = '' })
 const profileNotice = ref<InstanceType<typeof GenderProfileNotice>>()
 const saving = ref(false)
 const deletingBlockId = ref('')
@@ -78,9 +83,14 @@ async function update(id: string, status: BookingStatus) {
   if (busyId.value) return
   if (status === BookingStatus.CONFIRMED && !isGender(store.account?.personalProfile?.gender)) { error.value = '接受新预约前，请先填写本人性别。'; profileNotice.value?.open(); return }
   if (status === BookingStatus.CONFIRMED && !store.currentPublisher?.serviceGenderScope) { error.value = '接受新预约前，请先在化妆师主页选择接约范围。'; return }
+  if (status === BookingStatus.CONFIRMED)
+  {
+    legalBookingId.value = id
+    return
+  }
   const needsReason = [BookingStatus.CANCELLED, BookingStatus.DECLINED].includes(status)
   await confirmAction(
-    () => uni.showModal({ title: status === BookingStatus.CONFIRMED ? '接受并锁定时段？' : status === BookingStatus.COMPLETED ? '标记服务已完成？' : '处理预约', content: needsReason ? undefined : '请确认已经与消费者通过微信沟通。', editable: needsReason, placeholderText: '请填写处理原因' }),
+    () => uni.showModal({ title: status === BookingStatus.COMPLETED ? '标记服务已完成？' : '处理预约', content: needsReason ? undefined : '请确认已经与消费者通过微信沟通。', editable: needsReason, placeholderText: '请填写处理原因' }),
     async (result) => {
       if (!result.confirm) return
       const reason = String(result.content || '').trim()
@@ -92,9 +102,35 @@ async function update(id: string, status: BookingStatus) {
     (cause) => { error.value = cause instanceof Error ? cause.message : '处理失败' },
   )
 }
+function cancelLegalConsent()
+{
+  legalBookingId.value = ''
+}
+async function acceptBookingConsent(receipt: LegalConsentReceipt)
+{
+  const id = legalBookingId.value
+  legalBookingId.value = ''
+  if (!id || busyId.value) return
+  const isCurrent = captureAccountDraftSession(store)
+  busyId.value = id
+  error.value = ''
+  try
+  {
+    await store.updateBooking(id, BookingStatus.CONFIRMED, '', receipt.id)
+  }
+  catch (cause)
+  {
+    if (isCurrent()) error.value = cause instanceof Error ? cause.message : '预约未接受，请重试。'
+  }
+  finally
+  {
+    if (isCurrent()) busyId.value = ''
+  }
+}
 </script>
 <template>
-  <view class="page"><MakeupToolHeader back title="档期日历"/><PageIntro kicker="YOUR CALENDAR" title="我的档期" icon="calendar" /><EmptyState v-if="!allowed" title="请进入化妆师端" description="档期只对本人可见，请先登录化妆师账户。" action="去工作台" @action="registeredUiAction(() => { navigate('/pages/workspace/index') })"/><template v-else><view v-if="!store.identityVerified" class="binding-alert surface"><view><text>先验证本人账户</text><text>验证后使用化妆师私有工作区。</text></view><button @tap="navigate('/pages/account/phone', { intent: 'artist' })">去绑定 <XiamiIcon name="chevron-right" :size="16"/></button></view><GenderProfileNotice ref="profileNotice" purpose="publisher" @saved="registeredUiAction(() => { error = '' })" /><view v-if="store.currentPublisher" class="publisher-scope"><view><text>接约范围：{{ serviceGenderScopeLabel(store.currentPublisher) }}</text><text v-if="!store.currentPublisher.serviceGenderScope">存量资料需主动选择后才能接受新预约。</text></view><button @tap="registeredUiAction(() => { navigate('/pages/publisher/apply') })">调整范围 <XiamiIcon name="chevron-right" :size="16" /></button></view><view class="calendar-overview"><view><text>预约与休息</text><text>{{ active.length }} 个有效预约 · 北京时间</text></view><button aria-label="预约与休息规则" :aria-expanded="showCalendarRules" @tap="registeredUiAction(() => { showCalendarRules = !showCalendarRules })"><XiamiIcon name="help" :size="22"/></button></view><view v-if="showCalendarRules" class="notice">预约申请与已确认安排都会占用对应时段，待接受申请需要及时处理。休息备注仅你可见，公开日历只显示占用时段。时间按北京时间展示。</view><view v-if="near.length" class="near-reminder surface"><text>未来 48 小时有 {{ near.length }} 次已确认预约</text><text>提前核对方案、工具与地点。</text></view><MonthCalendar v-model="day" :marked-dates="markedDates" :blocked-dates="blockedDates"/><view class="calendar-heading"><text>{{ day }}</text><button @tap="registeredUiAction(() => { showBlock = !showBlock })">{{ showBlock ? '收起设置' : '设置休息时段' }}</button></view><view v-if="showBlock" class="block-editor surface"><text class="form-title">不接预约的时间</text><view class="form-columns"><view><text class="field-label">开始时间</text><RegisteredInputGuard kind="picker"><picker :disabled="!isRegistered()" :range="timeOptions" :value="timeOptions.indexOf(blockForm.startTime)" @change="registeredUiAction(() => { blockForm.startTime = timeOptions[Number($event.detail.value)] || '09:00' })"><view class="input picker-value">{{ blockForm.startTime }}<XiamiIcon name="chevron-down" :size="16"/></view></picker></RegisteredInputGuard></view><view><text class="field-label">结束时间</text><RegisteredInputGuard kind="picker"><picker :disabled="!isRegistered()" :range="timeOptions" :value="timeOptions.indexOf(blockForm.endTime)" @change="registeredUiAction(() => { blockForm.endTime = timeOptions[Number($event.detail.value)] || '18:00' })"><view class="input picker-value">{{ blockForm.endTime }}<XiamiIcon name="chevron-down" :size="16"/></view></picker></RegisteredInputGuard></view></view><text class="field-label">私有备注</text><RegisteredInputGuard kind="input"><input :disabled="!isRegistered()" v-model="blockForm.note" aria-label="休息时段私有备注" class="input" maxlength="120" placeholder="例如：个人休息 / 已有线下安排"/></RegisteredInputGuard><text class="field-help">消费者只会看到不可预约时段，不会看到备注。</text><MakeupToolButton :loading="saving" loading-label="正在保存休息时段" @tap="registeredUiAction(saveBlock, $event)">保存休息时段</MakeupToolButton></view><view v-if="error" class="form-error"><text>{{ error }}</text><button @tap="registeredUiAction(() => { load() })">重新加载</button></view><view v-if="blocks.length" class="stack"><view v-for="item in blocks" :key="item.id" class="availability-card surface"><view><text>{{ bookingTime(item.startAt, item.endAt) }}</text><text>{{ item.note || '不接预约' }}</text></view><BrandLoading v-if="deletingBlockId === item.id" variant="inline" label="正在移除休息时段" /><button :disabled="isRegistered() && Boolean(deletingBlockId)" @tap="registeredUiAction(() => { removeBlock(item.id) })">移除</button></view></view><view class="segment-tabs"><button :class="{ active: tab === 'day' }" @tap="registeredUiAction(() => { tab = 'day' })">当天预约</button><button :class="{ active: tab === 'history' }" @tap="registeredUiAction(() => { tab = 'history' })">历史记录</button></view><BrandLoading v-if="loading" label="正在准备日历" /><view v-else-if="items.length" class="stack"><BookingCard v-for="item in items" :key="item.id" :booking="item" mode="artist" :busy="busyId === item.id" @update="registeredUiAction(() => { update(item.id, $event) })" @remind="registeredUiAction(() => { subscribe(item.id) })" @archive="registeredUiAction(() => { navigate('/pages/workspace/clients', { bookingId: item.id }) })"/></view><EmptyState v-else :title="tab === 'day' ? '这一天暂时没有预约' : '暂无历史预约'" description="收到的申请与已确认安排会显示在这里。"/></template></view>
+  <view class="page"><MakeupToolHeader back title="档期日历"/><PageIntro kicker="YOUR CALENDAR" title="我的档期" icon="calendar" /><EmptyState v-if="!allowed" title="请进入化妆师端" description="档期只对本人可见，请先登录化妆师账户。" action="去工作台" @action="registeredUiAction(() => { navigate('/pages/workspace/index') })"/><template v-else><view v-if="!store.identityVerified" class="binding-alert surface"><view><text>先验证本人账户</text><text>验证后使用化妆师私有工作区。</text></view><button @tap="navigate('/pages/account/phone', { intent: 'artist' })">去绑定 <XiamiIcon name="chevron-right" :size="16"/></button></view><GenderProfileNotice ref="profileNotice" purpose="publisher" @saved="registeredUiAction(() => { error = '' })" /><view v-if="store.currentPublisher" class="publisher-scope"><view><text>接约范围：{{ serviceGenderScopeLabel(store.currentPublisher) }}</text><text v-if="!store.currentPublisher.serviceGenderScope">存量资料需主动选择后才能接受新预约。</text></view><button @tap="registeredUiAction(() => { navigate('/pages/publisher/apply') })">调整范围 <XiamiIcon name="chevron-right" :size="16" /></button></view><view class="calendar-overview"><view><text>预约与休息</text><text>{{ active.length }} 个有效预约 · 北京时间</text></view><button aria-label="预约与休息规则" :aria-expanded="showCalendarRules" @tap="registeredUiAction(() => { showCalendarRules = !showCalendarRules })"><XiamiIcon name="help" :size="22"/></button></view><view v-if="showCalendarRules" class="notice">预约申请与已确认安排都会占用对应时段，待接受申请需要及时处理。休息备注仅你可见，公开日历只显示占用时段。时间按北京时间展示。</view><view v-if="near.length" class="near-reminder surface"><text>未来 48 小时有 {{ near.length }} 次已确认预约</text><text>提前核对方案、工具与地点。</text></view><MonthCalendar v-model="day" :marked-dates="markedDates" :blocked-dates="blockedDates"/><view class="calendar-heading"><text>{{ day }}</text><button @tap="registeredUiAction(() => { showBlock = !showBlock })">{{ showBlock ? '收起设置' : '设置休息时段' }}</button></view><view v-if="showBlock" class="block-editor surface"><text class="form-title">不接预约的时间</text><view class="form-columns"><view><text class="field-label">开始时间</text><RegisteredInputGuard kind="picker"><picker :disabled="!isRegistered()" :range="timeOptions" :value="timeOptions.indexOf(blockForm.startTime)" @change="registeredUiAction(() => { blockForm.startTime = timeOptions[Number($event.detail.value)] || '09:00' })"><view class="input picker-value">{{ blockForm.startTime }}<XiamiIcon name="chevron-down" :size="16"/></view></picker></RegisteredInputGuard></view><view><text class="field-label">结束时间</text><RegisteredInputGuard kind="picker"><picker :disabled="!isRegistered()" :range="timeOptions" :value="timeOptions.indexOf(blockForm.endTime)" @change="registeredUiAction(() => { blockForm.endTime = timeOptions[Number($event.detail.value)] || '18:00' })"><view class="input picker-value">{{ blockForm.endTime }}<XiamiIcon name="chevron-down" :size="16"/></view></picker></RegisteredInputGuard></view></view><text class="field-label">私有备注</text><RegisteredInputGuard kind="input"><input :disabled="!isRegistered()" v-model="blockForm.note" aria-label="休息时段私有备注" class="input" maxlength="120" placeholder="例如：个人休息 / 已有线下安排"/></RegisteredInputGuard><text class="field-help">消费者只会看到不可预约时段，不会看到备注。</text><MakeupToolButton :loading="saving" loading-label="正在保存休息时段" @tap="registeredUiAction(saveBlock, $event)">保存休息时段</MakeupToolButton></view><view v-if="error" class="form-error"><text>{{ error }}</text><button @tap="registeredUiAction(() => { load() })">重新加载</button></view><view v-if="blocks.length" class="stack"><view v-for="item in blocks" :key="item.id" class="availability-card surface"><view><text>{{ bookingTime(item.startAt, item.endAt) }}</text><text>{{ item.note || '不接预约' }}</text></view><BrandLoading v-if="deletingBlockId === item.id" variant="inline" label="正在移除休息时段" /><button :disabled="isRegistered() && Boolean(deletingBlockId)" @tap="registeredUiAction(() => { removeBlock(item.id) })">移除</button></view></view><view class="segment-tabs"><button :class="{ active: tab === 'day' }" @tap="registeredUiAction(() => { tab = 'day' })">当天预约</button><button :class="{ active: tab === 'history' }" @tap="registeredUiAction(() => { tab = 'history' })">历史记录</button></view><BrandLoading v-if="loading" label="正在准备日历" /><view v-else-if="items.length" class="stack"><BookingCard v-for="item in items" :key="item.id" :booking="item" mode="artist" :busy="busyId === item.id" @update="registeredUiAction(() => { update(item.id, $event) })" @remind="registeredUiAction(() => { subscribe(item.id) })" @archive="registeredUiAction(() => { navigate('/pages/workspace/clients', { bookingId: item.id }) })"/></view><EmptyState v-else :title="tab === 'day' ? '这一天暂时没有预约' : '暂无历史预约'" description="收到的申请与已确认安排会显示在这里。"/><LegalConsentDialog v-if="legalBookingId" scene="BOOKING_SERVICE" cancel-label="暂不接受，返回预约" @accept="registeredUiAction(acceptBookingConsent, $event)" @cancel="cancelLegalConsent" />
+</template></view>
 </template>
 <style scoped lang="scss">
 .publisher-scope { display: flex; align-items: center; gap: 16rpx; margin: 16rpx 0; padding: 18rpx 0; color: var(--makeup-primary); font-size: 13px; }

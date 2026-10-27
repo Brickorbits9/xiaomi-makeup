@@ -45,7 +45,7 @@ function finish(currentRevision = revision) {
 }
 function validate() {
   error.value = ''
-  if (!consent.value) { error.value = '请先阅读并同意隐私说明。'; return false }
+  if (!consent.value) { error.value = '请先确认本人已满18周岁，并阅读同意隐私说明。'; return false }
   if (method.value === 'phone' && !/^1[3-9]\d{9}$/.test(phone.value.trim())) { error.value = '请输入正确的 11 位手机号。'; return false }
   return true
 }
@@ -82,7 +82,7 @@ function continueUse() { if (!busy.value && validate()) finish() }
   <view class="page login-page">
     <MakeupToolHeader back title="登录 / 注册" />
     <view class="login-brand"><BrandSignature layout="inline" /></view>
-    <PageIntro kicker="WELCOME TO XIAMI" title="选择你的客户端" description="首次登录即注册，验证后开启服务。" />
+    <PageIntro kicker="WELCOME TO XIAMI" title="选择你的客户端" description="仅面向已满18周岁用户。首次登录即注册，验证后开启服务。" />
     <view class="client-options" role="radiogroup" aria-label="选择客户端">
       <button class="client-choice client-choice--consumer" :class="{ 'client-choice--selected': client === 'consumer' }" role="radio" :aria-checked="client === 'consumer'" :disabled="busy" @tap="chooseClient('consumer')"><view class="client-choice__top"><XiamiIcon name="user" :size="28" /><XiamiIcon v-if="client === 'consumer'" name="check" :size="18" /></view><text class="client-choice__name">消费者端</text><text class="client-choice__hint">找灵感 · 约妆造</text></button>
       <button class="client-choice client-choice--artist" :class="{ 'client-choice--selected': client === 'artist' }" role="radio" :aria-checked="client === 'artist'" :disabled="busy" @tap="chooseClient('artist')"><view class="client-choice__top"><XiamiIcon name="brush" :size="28" /><XiamiIcon v-if="client === 'artist'" name="check" :size="18" /></view><text class="client-choice__name">化妆师端</text><text class="client-choice__hint">发作品 · 管档期</text></button>
@@ -91,7 +91,7 @@ function continueUse() { if (!busy.value && validate()) finish() }
     <view class="login-form">
       <view v-if="method === 'phone'" class="phone-field"><label for="login-phone" class="field-label">本人手机号</label><view class="phone-input"><XiamiIcon name="phone" :size="20" /><text>+86</text><input id="login-phone" v-model="phone" type="number" maxlength="11" :disabled="busy" placeholder="输入 11 位手机号" aria-label="本人手机号" /></view><text class="login-help">通过微信验证号码归属，无需设置密码。</text></view>
       <view v-else class="wechat-explainer"><XiamiIcon name="user" :size="22" /><view><text>关联微信，验证本人号码</text><text>用于预约联络与账户安全</text></view></view>
-      <view class="login-consent"><button class="login-consent__check" role="checkbox" :aria-checked="consent" aria-label="同意隐私说明" :disabled="busy" @tap="consent = !consent"><view :class="{ checked: consent }"><XiamiIcon v-if="consent" name="check" tone="white" :size="14" /></view></button><text>我已阅读并同意</text><button class="login-consent__link" @tap="navigate('/pages/legal/index', { type: 'privacy' })">《隐私说明》</button></view>
+      <view class="login-consent"><button class="login-consent__check" role="checkbox" :aria-checked="consent" aria-label="声明本人已满18周岁并同意隐私说明" :disabled="busy" @tap="consent = !consent"><view :class="{ checked: consent }"><XiamiIcon v-if="consent" name="check" tone="white" :size="14" /></view></button><text>本人声明已满18周岁，已阅读并同意</text><button class="login-consent__link" @tap="navigate('/pages/legal/index', { type: 'privacy' })">《隐私说明》</button></view>
       <text v-if="error" class="form-error" role="alert">{{ error }}</text>
       <view v-if="prepared" class="verification-status"><XiamiIcon name="check" :size="18" /><text>{{ phoneReady ? `已绑定 ${store.account?.phoneMasked || '本人手机号'}` : '微信已关联，请完成号码验证' }}</text></view>
       <MakeupToolButton v-if="!prepared" class="login-submit" :loading="busy" @tap="login">{{ runtimeConfig.isDemo ? '演示：关联微信身份' : method === 'wechat' ? '微信一键登录' : '验证号码并登录' }}<XiamiIcon name="arrow-right" tone="white" :size="18" /></MakeupToolButton>
@@ -109,7 +109,7 @@ function continueUse() { if (!busy.value && validate()) finish() }
       <MakeupToolButton v-else class="login-submit" :loading="busy" @tap="continueUse">{{ store.sessionRole === UserRole.ADMIN ? '进入管理后台' : `进入${clientName}` }}<XiamiIcon name="arrow-right" tone="white" :size="18" /></MakeupToolButton>
       <text v-if="runtimeConfig.isDemo" class="login-demo-note">本机演示使用虚拟身份，不代表微信或手机号认证；输入号码不会获得管理权限。</text>
       <text v-else-if="!nativeLoginAvailable" class="login-help">当前为网页预览，请在微信内完成身份验证。</text>
-      <text class="login-footer">客户端选择不会公开展示你的个人资料。</text>
+      <text class="login-footer">年龄为本人声明，不代表已实名核验。注册确认不替代自拍、远程AI或预约前的单独同意。</text>
     </view>
   </view>
 </template>

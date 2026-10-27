@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { existsSync } from 'node:fs'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -20,9 +20,11 @@ const baseUrl = process.env.DEMAND_SMOKE_URL || 'http://127.0.0.1:8811/'
 assert(['localhost', '127.0.0.1'].includes(new URL(baseUrl).hostname))
 const scriptRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const repositoryRoot = resolve(scriptRoot, '..')
+const appVersion = `v${JSON.parse(await readFile(resolve(scriptRoot, 'package.json'), 'utf8')).version}`
 const outputIndex = process.argv.indexOf('--out')
-const outputPath = resolve(outputIndex >= 0 ? process.argv[outputIndex + 1] : resolve(repositoryRoot, 'docs/verification/2026-10-20/demand-fee-browser'))
-assert(outputPath.startsWith(repositoryRoot + sep))
+assert(outputIndex < 0 || process.argv[outputIndex + 1], '--out 需要指定桌面中的验收文件夹')
+const outputPath = resolve(outputIndex >= 0 ? process.argv[outputIndex + 1] : resolve(repositoryRoot, '小咪约妆_检测记录/法律协议验收_20261020/demand-fee-browser'))
+assert(outputPath.startsWith(repositoryRoot + sep), '验收输出必须保存在当前桌面项目目录中')
 await mkdir(outputPath, { recursive: true })
 const browserPath = '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge'
 const browser = await chromium.launch({ headless: true, ...(existsSync(browserPath) ? { executablePath: browserPath } : {}) })
@@ -30,7 +32,7 @@ const context = await browser.newContext({ viewport: { width: 390, height: 844 }
 const page = await context.newPage()
 const errors = []
 page.on('pageerror', error => errors.push(error.message))
-const results = { mode: 'local-demo-only', executionDate: new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date()), startedAt: new Date().toISOString(), tests: [], errors }
+const results = { mode: 'local-demo-only', appVersion, executionDate: new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date()), startedAt: new Date().toISOString(), tests: [], errors }
 
 async function clickText(text)
 {
@@ -60,6 +62,11 @@ try
   await navigate('/pages/account/login')
   await waitText('选择你的客户端')
   await page.locator('.web-client-choice').filter({ hasText: '消费者端' }).click()
+  const loginConsent = page.getByRole('checkbox', { name: '确认年满18周岁并同意隐私说明', exact: true })
+  await loginConsent.waitFor({ state: 'visible' })
+  assert.equal(await loginConsent.getAttribute('aria-checked'), 'false')
+  await loginConsent.click()
+  assert.equal(await loginConsent.getAttribute('aria-checked'), 'true')
   await clickText('体验消费者端')
   await page.waitForURL(url => !url.hash.startsWith('#/pages/account/login'))
   await navigate('/pages/match/index')
@@ -112,8 +119,25 @@ try
     await page.locator('input[aria-label="预约称呼"]').fill('OPC 本机验收')
     await page.locator('input[aria-label="约定地点"]').fill('中山大学珠海校区允许服务的公共场所')
     await page.locator('.consent-row').first().click()
-    await clickText('提交预约申请')
+    await clickText('阅读风险与协议，提交预约')
+    const consentDialog = page.locator('.legal-consent-dialog')
+    await consentDialog.waitFor({ state: 'visible' })
+    const declarations = consentDialog.locator('.legal-consent-checks [role="checkbox"]')
+    assert.equal(await declarations.count(), 3)
+    const confirmConsent = consentDialog.locator('.legal-consent-actions uni-button').filter({ hasText: '逐项确认并继续' })
+    for (let index = 0; index < 3; index++) assert.equal(await declarations.nth(index).getAttribute('aria-checked'), 'false')
+    assert.notEqual(await confirmConsent.getAttribute('disabled'), null)
+    await page.screenshot({ path: resolve(outputPath, '03b-booking-legal-unchecked.png'), fullPage: true })
+    for (let index = 0; index < 3; index++)
+    {
+      await declarations.nth(index).click()
+      assert.equal(await declarations.nth(index).getAttribute('aria-checked'), 'true')
+      if (index < 2) assert.notEqual(await confirmConsent.getAttribute('disabled'), null)
+    }
+    await confirmConsent.click()
+    await consentDialog.waitFor({ state: 'hidden' })
     await waitText('预约申请已送达')
+    results.tests.push({ name: 'booking-independent-adult-terms-data-unchecked-confirmation', status: 'passed' })
     await clickText('查看我的预约')
     await waitText('OPC 本机验收').catch(() => waitText('已确认的妆造需求'))
     assert((await page.locator('.booking-card .confirmed-demand').first().innerText()).includes('500'))
@@ -149,7 +173,7 @@ try
   assert(feeTerms.includes('消费者应付210元'))
   assert(feeTerms.includes('化妆师结算190元'))
   assert(feeTerms.includes('尚未开通在线支付、实际收取或分账'))
-  await waitText('v1.1.0 · 2026-10-20')
+  await waitText(appVersion)
   await page.screenshot({ path: resolve(outputPath, '06-service-fee-terms.png'), fullPage: true })
   await navigate('/pages/legal/index?type=privacy')
   await waitText('隐私说明')

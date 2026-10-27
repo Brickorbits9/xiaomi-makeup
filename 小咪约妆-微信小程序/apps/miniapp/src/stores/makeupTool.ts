@@ -229,10 +229,10 @@ export const useMakeupToolStore = defineStore('makeupTool', () => {
   function matchCandidates(demand: MakeupDemand) {
     return rankMakeupCandidates(normalizeMakeupDemand(demand, config.value), { config: config.value, artists: publicArtists.value, works: publicWorks.value }, matchFeedback.value, portal.account.value?.personalProfile?.gender)
   }
-  async function parseMatchDemand(text: string, useAi: boolean) {
+  async function parseMatchDemand(text: string, useAi: boolean, consentReceiptId?: string) {
     if (!requireRegisteredAction({ returnTo: '/pages/match/index' })) throw new Error('必须先注册才能使用')
     if (!text.trim() || text.length > 500) throw new Error('请填写 1—500 字的需求')
-    return parseAssistantDemand(text, config.value, useAi)
+    return parseAssistantDemand(text, config.value, useAi, consentReceiptId)
   }
   function recordMatchFeedback(sessionId: string, demand: MakeupDemand, artistId: string, kind: MatchFeedback['kind'], reason?: MatchFeedbackReason) {
     if (!requireRegisteredAction()) return

@@ -4,7 +4,7 @@ import { AccountStatus, BookingStatus, UserRole } from '@makeup-tool/contracts'
 import { demoArtists, demoConfig } from '@/data/seed'
 import { createPortalState } from './portal'
 
-vi.mock('@/services/api', () => ({ runtimeConfig: { isDemo: true } }))
+vi.mock('@/services/api', async () => ({ ...(await vi.importActual<typeof import('@/services/legalConsent')>('@/services/legalConsent')), runtimeConfig: { isDemo: true } }))
 
 const date = '2026-10-20'
 const startAt = '2026-10-20T02:00:00.000Z'

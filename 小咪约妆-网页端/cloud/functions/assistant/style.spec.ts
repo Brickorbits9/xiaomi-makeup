@@ -1,18 +1,21 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ErrorCode, type StyleAgentRequest } from '@makeup-tool/contracts'
 
-const quota = vi.hoisted(() => ({ reserve: vi.fn(async () => {}) }))
+const quota = vi.hoisted(() => ({ reserve: vi.fn(async () => {}), consent: vi.fn(async () => ({})) }))
+vi.mock('../../shared/legalConsent', () => ({ useLegalConsent: quota.consent, legalServiceStatus: () => ({ aiReady: true }) }))
+vi.mock('../../shared/runtime', async original => ({ ...await original<typeof import('../../shared/runtime')>(), currentUser: async () => ({ id: 'test-account' }) }))
 vi.mock('../../shared/assistantUsage', () => ({ reserveAssistantUsage: quota.reserve }))
 vi.mock('wx-server-sdk', () => ({ default: { DYNAMIC_CURRENT_ENV: 'test', init: vi.fn(), database: () => ({}), getWXContext: () => ({ OPENID: 'test-visitor' }) } }))
 import { AppError } from '../../shared/runtime'
 import { main } from './index'
 
-const request: StyleAgentRequest = { features: { version: 1, source: 'wechat-vk', faceShape: 'oval', confidence: 'medium', eyeSpacing: 'balanced', eyeAspect: 'balanced', noseWidth: 'balanced', lipFullness: 'balanced' }, preference: '自然清透', useAi: true, consentVersion: 'style-summary-v1' }
+const request: StyleAgentRequest = { features: { version: 1, source: 'wechat-vk', faceShape: 'oval', confidence: 'medium', eyeSpacing: 'balanced', eyeAspect: 'balanced', noseWidth: 'balanced', lipFullness: 'balanced' }, preference: '自然清透', useAi: true, consentVersion: 'style-summary-v1', consentReceiptId: 'test-server-receipt' }
 const content = { interpretation: '偏好清透自然。', recommendations: ['natural', 'rose', 'photogenic'].map((styleId) => ({ styleId, reason: '让色彩与喜欢的妆感呼应。', tips: ['底妆少量薄涂。'] })) }
 const call = (payload: unknown, action = 'style') => main({ action, payload }, { requestId: 'test-style-request' })
 
 beforeEach(() => {
   quota.reserve.mockReset().mockResolvedValue(undefined)
+  quota.consent.mockReset().mockResolvedValue({})
   vi.stubEnv('AI_API_BASE_URL', 'https://api.deepseek.com')
   vi.stubEnv('DEEPSEEK_API_KEY', 'test-secret')
   vi.stubEnv('AI_MODEL', 'deepseek-flash')
@@ -23,6 +26,7 @@ describe('Cloud assistant style action', () => {
   it('明确授权且配置有效时先预留额度，再生成建议', async () => {
     const transport = vi.fn(async () => {
       expect(quota.reserve).toHaveBeenCalledTimes(1)
+      expect(quota.consent).toHaveBeenCalledWith('test-server-receipt', 'STYLE_AI_SUMMARY', 'test-account')
       return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(content) } }] }), { status: 200 })
     })
     vi.stubGlobal('fetch', transport)
@@ -44,7 +48,7 @@ describe('Cloud assistant style action', () => {
 
   it('图片与未授权请求在预留额度、访问 provider 前被拒绝', async () => {
     const transport = vi.fn(); vi.stubGlobal('fetch', transport)
-    for (const invalid of [{ ...request, photo: 'data:image/jpeg;base64,abc' }, { ...request, features: { ...request.features, landmarks: [[1, 2]] } }, { ...request, consentVersion: undefined }]) {
+    for (const invalid of [{ ...request, photo: 'data:image/jpeg;base64,abc' }, { ...request, features: { ...request.features, landmarks: [[1, 2]] } }, { ...request, consentReceiptId: undefined }]) {
       const result = await call(invalid)
       expect(result.ok).toBe(false)
       if (!result.ok) expect(result.error.code).toBe(ErrorCode.VALIDATION_ERROR)

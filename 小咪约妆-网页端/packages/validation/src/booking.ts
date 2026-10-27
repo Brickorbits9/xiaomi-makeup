@@ -41,6 +41,7 @@ export function validateBooking(input: BookingInput, at = Date.now()): string[] 
   if (!hasText(input.notes, 0, 500)) errors.push('预约备注不可超过500字')
   if (input.contactConfirmed !== true) errors.push('请先通过公开微信号沟通，并确认服务和时间')
   if (typeof input.archiveConsent !== 'boolean') errors.push('请选择是否授权建立客户档案')
+  if (input.consentReceiptId !== undefined && !hasText(input.consentReceiptId, 1, 100)) errors.push('授权凭证格式不正确')
   return errors
 }
 export function validateAvailability(input: AvailabilityInput, at = Date.now()): string[] { const errors = intervalErrors(input, 24, at); if (!hasText(input.note, 0, 120)) errors.push('日程备注不可超过120字'); return errors }
@@ -96,6 +97,7 @@ function checked<T>(value: T, errors: string[]): T { if (errors.length) throw ne
 export function normalizeBookingInput(value: unknown, at = Date.now()): BookingInput {
   const p = payloadObject(value)
   const input: BookingInput = { artistId: textField(p.artistId), serviceId: textField(p.serviceId), consumerName: textField(p.consumerName), startAt: textField(p.startAt), endAt: textField(p.endAt), people: numberField(p.people), location: textField(p.location), notes: textField(p.notes), contactConfirmed: p.contactConfirmed === true, archiveConsent: p.archiveConsent as boolean }
+  if (p.consentReceiptId !== undefined) input.consentReceiptId = typeof p.consentReceiptId === 'string' ? p.consentReceiptId.trim() : ''
   checked(input, validateBooking(input, at))
   if (p.demandSnapshot !== undefined) input.demandSnapshot = normalizeBookingDemand(p.demandSnapshot, input)
   return input

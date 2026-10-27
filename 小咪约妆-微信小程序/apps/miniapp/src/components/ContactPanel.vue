@@ -1,10 +1,48 @@
 <script setup lang="ts">
 import { registeredUiAction } from '@/utils/registeredUi'
+import { ref, watch } from 'vue'
+import { onHide } from '@dcloudio/uni-app'
+import { useAccountDraftReset } from '@/utils/accountDraft'
+import { isRegistered } from '@/utils/authAccess'
+import { assertActiveLegalConsent } from '@/services/api'
+import { useMakeupToolStore } from '@/stores/makeupTool'
+import LegalConsentDialog from './LegalConsentDialog.vue'
 
 import XiamiIcon from './XiamiIcon.vue'
 import InfoNote from './InfoNote.vue'
-import type { PublicContact } from '@makeup-tool/contracts'
-defineProps<{ contact?: PublicContact }>()
+import type { LegalConsentReceipt, PublicContact } from '@makeup-tool/contracts'
+const props = defineProps<{ contact?: PublicContact }>()
+const store = useMakeupToolStore()
+const pendingContact = ref<{ kind: 'wechat' | 'phone'; value: string }>()
+useAccountDraftReset(() => store.account, cancelLegalConsent)
+watch(() => `${props.contact?.wechatId || ''}:${props.contact?.phone || ''}`, cancelLegalConsent)
+onHide(cancelLegalConsent)
+
+function requestContact(kind: 'wechat' | 'phone')
+{
+  const value = kind === 'wechat' ? props.contact?.wechatId : props.contact?.phone
+  if (value) pendingContact.value = { kind, value }
+}
+function cancelLegalConsent()
+{
+  pendingContact.value = undefined
+}
+function acceptContactConsent(receipt: LegalConsentReceipt)
+{
+  const action = pendingContact.value
+  if (!action || !isRegistered() || receipt.scene !== 'BOOKING_SERVICE') return
+  try
+  {
+    assertActiveLegalConsent(receipt.id, 'BOOKING_SERVICE')
+    pendingContact.value = undefined
+    if (action.kind === 'wechat') copyWechat(action.value)
+    else callPhone(action.value)
+  }
+  catch
+  {
+    uni.showToast({ title: '本次同意无效，请重新阅读并确认', icon: 'none' })
+  }
+}
 
 function copyWechat(value: string) {
   const options = { data: value, success: () => uni.showToast({ title: '微信号已复制', icon: 'success' as const }), fail: () => uni.showToast({ title: '复制失败，请稍后重试', icon: 'none' as const }) }
@@ -21,11 +59,12 @@ function callPhone(value: string) {
   <view class="contact surface">
     <view class="contact__heading"><XiamiIcon name="phone" :size="24" /><view><text class="contact__title">联系化妆师</text><text class="contact__subtitle">本人授权公开</text></view></view>
     <view v-if="contact?.wechatId || contact?.phone" class="contact__actions">
-      <button v-if="contact?.wechatId" class="contact__primary" @tap="registeredUiAction(() => { copyWechat(contact!.wechatId!) })">复制微信号</button>
-      <button v-if="contact?.phone" class="contact__secondary" @tap="registeredUiAction(() => { callPhone(contact!.phone!) })">拨打电话</button>
+      <button v-if="contact?.wechatId" class="contact__primary" @tap="registeredUiAction(() => { requestContact('wechat') })">阅读风险后复制微信号</button>
+      <button v-if="contact?.phone" class="contact__secondary" @tap="registeredUiAction(() => { requestContact('phone') })">阅读风险后拨打电话</button>
     </view>
     <text v-else class="contact__empty">该化妆师暂未公开联系方式。</text>
-    <InfoNote title="联系须知">本工具仅提供信息展示与联系入口。具体档期、价格、服务内容和交易方式请双方自行确认，请注意保护个人信息与交易安全。</InfoNote>
+    <InfoNote title="联系须知">具体档期、价格、服务内容和取消约定请双方确认；线下服务存在过敏、卫生和人身财产风险。平台依法履行信息与投诉处理等责任。外部联系前的确认不替代本次预约提交前的单独确认。</InfoNote>
+    <LegalConsentDialog v-if="pendingContact" scene="BOOKING_SERVICE" @accept="registeredUiAction(acceptContactConsent, $event)" @cancel="cancelLegalConsent" />
   </view>
 </template>
 <style scoped lang="scss">

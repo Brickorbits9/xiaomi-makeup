@@ -4,7 +4,7 @@ import { AccountStatus, UserRole, type SessionUser } from '@makeup-tool/contract
 import { useMakeupToolStore } from './makeupTool'
 
 const api = vi.hoisted(() => ({ runtimeConfig: { isDemo: true, isApi: false, isCloud: false }, clearSession: vi.fn(), setSessionInvalidationHandler: vi.fn(), hasPendingPhoneVerification: vi.fn(() => false), setPendingPhoneVerification: vi.fn(), saveAccountPersonalProfile: vi.fn() }))
-vi.mock('@/services/api', () => api)
+vi.mock('@/services/api', async () => ({ ...(await vi.importActual<typeof import('@/services/legalConsent')>('@/services/legalConsent')), ...api }))
 const profile = { gender: 'female' as const, nickname: '小林的妆造手记', avatar: '/static/avatars/sage.svg', bio: '喜欢自然妆，也喜欢记录生活。' }
 const user = (id: string): SessionUser => ({ id, role: UserRole.CONSUMER, status: AccountStatus.ACTIVE, createdAt: '2026-10-09T00:00:00Z', phoneBound: true })
 let storage: Map<string, unknown>

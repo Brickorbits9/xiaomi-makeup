@@ -11,7 +11,7 @@ const api = vi.hoisted(() => ({
 }))
 const auth = vi.hoisted(() => ({ loginWebEmail: vi.fn(), loginWebPhone: vi.fn(), logoutWeb: vi.fn(), confirmWebPhoneChange: vi.fn() }))
 const favorites = vi.hoisted(() => ({ getWebFavorites: vi.fn(), setWebFavorite: vi.fn(), importWebFavorites: vi.fn() }))
-vi.mock('@/services/api', () => api)
+vi.mock('@/services/api', async () => ({ ...(await vi.importActual<typeof import('@/services/legalConsent')>('@/services/legalConsent')), ...api }))
 vi.mock('@/services/webAuth', () => auth)
 vi.mock('@/services/favorites', () => favorites)
 vi.mock('@/services/analytics', () => ({ trackPageView: vi.fn() }))

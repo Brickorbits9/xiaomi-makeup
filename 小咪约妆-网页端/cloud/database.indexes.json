@@ -25,6 +25,7 @@
     { "collection": "clientRecords", "fields": [{ "field": "publisherUserId", "order": "asc" }, { "field": "updatedAt", "order": "desc" }, { "field": "_id", "order": "desc" }] },
     { "collection": "notifications", "fields": [{ "field": "userId", "order": "asc" }, { "field": "createdAt", "order": "desc" }, { "field": "_id", "order": "desc" }] },
     { "collection": "campaigns", "fields": [{ "field": "updatedAt", "order": "desc" }, { "field": "_id", "order": "desc" }] },
-    { "collection": "campaigns", "fields": [{ "field": "status", "order": "asc" }, { "field": "date", "order": "asc" }, { "field": "_id", "order": "asc" }] }
+    { "collection": "campaigns", "fields": [{ "field": "status", "order": "asc" }, { "field": "date", "order": "asc" }, { "field": "_id", "order": "asc" }] },
+    { "collection": "legalConsents", "fields": [{ "field": "subjectId", "order": "asc" }, { "field": "acceptedAt", "order": "desc" }, { "field": "_id", "order": "desc" }] }
   ]
 }

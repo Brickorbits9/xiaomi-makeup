@@ -11,7 +11,7 @@ const api = vi.hoisted(() => ({
   parseAssistantDemand: vi.fn(), savePublisherProfile: vi.fn(), savePublisherWork: vi.fn(),
   submitPublisherProfile: vi.fn(), submitPublisherWork: vi.fn(),
 }))
-vi.mock('@/services/api', () => api)
+vi.mock('@/services/api', async () => ({ ...(await vi.importActual<typeof import('@/services/legalConsent')>('@/services/legalConsent')), ...api }))
 
 const timestamp = '2026-10-08T08:00:00.000Z'
 const config: AppConfig = {

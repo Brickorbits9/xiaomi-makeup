@@ -327,6 +327,7 @@ export interface StyleAgentRequest {
   useAi: boolean
   /** Required for an external AI call; the image remains on device. */
   consentVersion?: 'style-summary-v1'
+  consentReceiptId?: string
 }
 export interface MakeupStyleRecommendation {
   styleId: MakeupStyleId
@@ -423,6 +424,7 @@ export interface BookingInput
   contactConfirmed: boolean
   archiveConsent: boolean
   demandSnapshot?: MakeupDemand
+  consentReceiptId?: string
 }
 
 export interface Booking extends BookingInput
@@ -430,6 +432,7 @@ export interface Booking extends BookingInput
   id: Id
   consumerId: Id
   publisherUserId: Id
+  providerConsentReceiptId?: string
   artistName: string
   serviceName: string
   referencePrice: number
@@ -524,3 +527,5 @@ export interface ReminderSettings {
 }
 
 export * from './availability.js'
+
+export * from './legalConsent.js'

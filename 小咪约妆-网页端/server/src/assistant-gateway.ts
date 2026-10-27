@@ -6,9 +6,8 @@ import rateLimit from 'express-rate-limit'
 import helmet from 'helmet'
 import { env } from './config/env.js'
 import { AppError, errorHandler, notFound, requestContext } from './lib/http.js'
-import assistantRoutes from './routes/assistant.js'
+import { createAssistantRoutes } from './routes/assistant.js'
 
-// 本机 demo 可独立接入需求助手，无需启动数据库或登录服务。
 export function createAssistantGateway() {
   const app = express()
   app.disable('x-powered-by')
@@ -20,7 +19,7 @@ export function createAssistantGateway() {
     callback(new AppError(403, 'CORS_DENIED', '请求来源未被允许'))
   } }))
   app.use(express.json({ limit: '32kb' }))
-  app.use('/api/assistant', rateLimit({ windowMs: 10 * 60 * 1000, limit: 20, standardHeaders: 'draft-8', legacyHeaders: false }), assistantRoutes)
+  app.use('/api/assistant', rateLimit({ windowMs: 10 * 60 * 1000, limit: 20, standardHeaders: 'draft-8', legacyHeaders: false }), createAssistantRoutes({ gateway: true }))
   app.use(notFound)
   app.use(errorHandler)
   return app

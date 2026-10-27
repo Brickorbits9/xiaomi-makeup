@@ -27,7 +27,7 @@ const admin = computed(() => store.signedIn && store.sessionRole === UserRole.AD
       <FeatureLink title="团体约妆" description="活动与化妆师资源" icon="users" @tap="registeredUiAction(() => { navigate('/pages/campaign/index') })" />
       <FeatureLink v-if="!artist && !admin" title="我是化妆师" description="入驻与服务管理" icon="brush" @tap="registeredUiAction(() => { navigate('/pages/workspace/index') })" />
     </view>
-    <InfoNote v-if="runtimeConfig.isDemo" title="本机演示说明">三端使用独立演示身份与本机数据；正式服务需完成手机号验证。</InfoNote>
+    <InfoNote v-if="runtimeConfig.isDemo" title="本机演示说明">三端使用独立演示身份与本机数据；正式服务需完成本人账户验证。</InfoNote>
   </view>
 </template>
 <style scoped lang="scss">

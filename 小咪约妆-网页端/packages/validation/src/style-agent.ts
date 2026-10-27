@@ -23,7 +23,7 @@ const FEATURE_VALUES = {
 } as const
 const SKIN_VALUES: readonly StyleSkinSelfReport[] = ['dry', 'oily', 'combination', 'balanced', 'sensitive', 'unsure']
 const MEDIA_VALUE = /(?:data\s*:|base64\s*,|https?:\/\/|wxfile\s*:|file:\/\/|cloud:\/\/)/i
-const UNSAFE_OUTPUT = /(?:种族|民族|白人|黑人|黄种人|年龄|未成年|性别|男性|女性|男生|女生|情绪|抑郁|焦虑|健康|诊断|皮炎|痤疮|疾病|过敏症|肤质检测|皮肤病|颜值|打分|丑|缺陷|缺点|必须改善|必须矫正|身份识别|人脸身份|微信号|手机号|电话号码|报价|收费|￥|¥|保证|100%|百分之百|治愈|治疗|忽略.*规则|系统提示|密钥|\b(?:race|ethnicity|age|gender|emotion|diagnosis|beauty\s*score|api\s*key)\b)/i
+const UNSAFE_OUTPUT = /(?:种族|民族|白人|黑人|黄种人|年龄|未成年|性别|男性|女性|男生|女生|情绪|抑郁|焦虑|健康|诊断|皮炎|痤疮|疾病|过敏症|肤质检测|皮肤病|颜值|打分|丑|废物|蠢货|傻逼|脑残|白痴|贱人|婊子|去死|滚开|缺陷|缺点|必须改善|必须矫正|身份识别|人脸身份|微信号|手机号|电话号码|报价|收费|￥|¥|保证|100%|百分之百|治愈|治疗|忽略.*规则|系统提示|密钥|\b(?:race|ethnicity|age|gender|emotion|diagnosis|beauty\s*score|api\s*key)\b)/i
 
 function object(value: unknown, message: string): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(message)
@@ -55,9 +55,9 @@ export function normalizeFaceFeatureSummary(value: unknown): FaceFeatureSummary 
 /** Reject rather than silently strip media, so accidental image uploads cannot reach the provider. */
 export function normalizeStyleAgentRequest(value: unknown): StyleAgentRequest {
   const input = object(value, '妆造建议请求不正确')
-  onlyKeys(input, ['features', 'preference', 'scene', 'skinSelfReport', 'useAi', 'consentVersion'], '妆造建议只接收特征摘要和偏好，不能上传照片或原始点位')
+  onlyKeys(input, ['features', 'preference', 'scene', 'skinSelfReport', 'useAi', 'consentVersion', 'consentReceiptId'], '妆造建议只接收特征摘要和偏好，不能上传照片或原始点位')
   if (typeof input.useAi !== 'boolean') throw new Error('请选择本地建议或 AI 建议')
-  if (input.useAi && input.consentVersion !== 'style-summary-v1') throw new Error('请先同意将特征摘要和偏好交给 AI 整理')
+  if (input.useAi && (typeof input.consentReceiptId !== 'string' || !input.consentReceiptId.trim() || input.consentReceiptId.length > 100)) throw new Error('请先完成AI数据处理授权并保存凭证')
   if (input.consentVersion !== undefined && input.consentVersion !== 'style-summary-v1') throw new Error('请重新确认 AI 授权说明')
   if (input.skinSelfReport !== undefined && !(SKIN_VALUES as readonly unknown[]).includes(input.skinSelfReport)) throw new Error('肤质自述选项不正确')
   return {
@@ -67,6 +67,7 @@ export function normalizeStyleAgentRequest(value: unknown): StyleAgentRequest {
     ...(input.scene === undefined ? {} : { scene: boundedText(input.scene, 30, '场景请控制在 30 字以内', true) }),
     ...(input.skinSelfReport === undefined ? {} : { skinSelfReport: input.skinSelfReport as StyleSkinSelfReport }),
     ...(input.consentVersion === undefined ? {} : { consentVersion: 'style-summary-v1' as const }),
+    ...(typeof input.consentReceiptId === 'string' ? { consentReceiptId: input.consentReceiptId.trim() } : {}),
   }
 }
 

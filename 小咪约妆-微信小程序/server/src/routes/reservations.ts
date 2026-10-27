@@ -9,11 +9,12 @@ import { parse } from '../lib/validation.js'
 import { requireUser, requireVerifiedWrite } from '../middleware/auth.js'
 import { ArtistProfileModel, UserModel, AppConfigModel } from '../models/index.js'
 import { BookingModel, ReminderGrantModel } from '../models/Portal.js'
+import { requireLegalService, useLegalConsent } from '../services/legalConsent.js'
 import { bookingNotifications } from '../services/notifications.js'
 import { occupySchedule, portalTransaction, releaseSchedule, scheduleTimes } from '../services/schedule.js'
 
 const router = Router(); router.use(requireUser, requireVerifiedWrite)
-const bookingSchema = z.object({ artistId: z.string().min(1), serviceId: z.string().min(1).max(80), consumerName: z.string().trim().min(1).max(40), startAt: z.string().datetime({ offset: true }), endAt: z.string().datetime({ offset: true }), people: z.number().int().min(1).max(100), location: z.string().trim().min(2).max(120), notes: z.string().trim().max(500), contactConfirmed: z.literal(true), archiveConsent: z.boolean(), demandSnapshot: z.unknown().optional() })
+const bookingSchema = z.object({ artistId: z.string().min(1), serviceId: z.string().min(1).max(80), consumerName: z.string().trim().min(1).max(40), startAt: z.string().datetime({ offset: true }), endAt: z.string().datetime({ offset: true }), people: z.number().int().min(1).max(100), location: z.string().trim().min(2).max(120), notes: z.string().trim().max(500), contactConfirmed: z.literal(true), archiveConsent: z.boolean(), demandSnapshot: z.unknown().optional(), consentReceiptId: z.string().min(1).max(100).optional() })
 router.get('/', asyncHandler(async (req, res) => {
   const scope = req.query.scope === 'artist' ? 'artist' : 'consumer'
   if (scope === 'artist' && req.auth!.role !== 'PUBLISHER') throw new AppError(403, 'PUBLISHER_REQUIRED', '请先开通化妆师工作台')
@@ -22,6 +23,7 @@ router.get('/', asyncHandler(async (req, res) => {
   sendData(res, items.map(portalView))
 }))
 router.post('/', asyncHandler(async (req, res) => {
+  requireLegalService('BOOKING_SERVICE')
   let body
   try
   {
@@ -64,6 +66,7 @@ router.post('/', asyncHandler(async (req, res) => {
     const touchedProfile = await ArtistProfileModel.updateOne({ _id: profile._id, status: 'APPROVED', disabled: false }, { $inc: { reservationRevision: 1 } }, { session })
     if (touchedProfile.modifiedCount !== 1) throw new AppError(409, 'CONTENT_NOT_PUBLIC', '化妆师主页已变化，请刷新')
     const _id = new Types.ObjectId()
+    await useLegalConsent(body.consentReceiptId, 'BOOKING_SERVICE', req.auth!.subject, { session, bookingId: String(_id) })
     await occupySchedule(session, profile._id, _id, 'BOOKING', interval.slots)
     const [booking] = await BookingModel.create([{ ...body, ...createBookingFeeSnapshot(service, body.people), _id, artistId: profile._id, consumerId: req.auth!.subject, publisherUserId: profile.userId, artistName: profile.displayName, serviceName: service.name, referencePrice: service.referencePrice, priceUnit: service.priceUnit, contactPhone: consumer.phone, startAt: interval.startAt, endAt: interval.endAt, status: 'REQUESTED', requestExpiresAt: new Date(Math.min(Date.now() + 24 * 3600000, interval.startAt.getTime())) }], { session })
     if (!booking) throw new AppError(500, 'INTERNAL_ERROR', '预约保存失败')
@@ -74,7 +77,7 @@ router.post('/', asyncHandler(async (req, res) => {
 }))
 router.patch('/:id', asyncHandler(async (req, res) => {
   const id = objectId(routeParam(req, 'id'))
-  const body = parse(z.object({ status: z.enum(['CONFIRMED', 'DECLINED', 'CANCELLED', 'COMPLETED']), reason: z.string().trim().max(200).optional() }), req.body)
+  const body = parse(z.object({ status: z.enum(['CONFIRMED', 'DECLINED', 'CANCELLED', 'COMPLETED']), reason: z.string().trim().max(200).optional(), consentReceiptId: z.string().min(1).max(100).optional() }), req.body)
   if (['DECLINED', 'CANCELLED'].includes(body.status) && (body.reason || '').length < 2) throw new AppError(422, 'VALIDATION_ERROR', '请填写至少 2 字的取消或拒绝说明')
   const result = await portalTransaction(async (session) => {
     const booking = await BookingModel.findById(id).session(session)
@@ -87,6 +90,7 @@ router.patch('/:id', asyncHandler(async (req, res) => {
     try { assertBookingTransition({ status: booking.status as BookingStatus, startAt: booking.startAt.toISOString(), endAt: booking.endAt.toISOString() }, body.status as BookingStatus, isPublisher ? 'artist' : 'consumer') }
     catch (error) { throw new AppError(409, 'BOOKING_STATE_CHANGED', error instanceof Error ? error.message : '预约状态已变化，请刷新') }
     if (body.status === 'CONFIRMED') {
+      await useLegalConsent(body.consentReceiptId, 'BOOKING_SERVICE', req.auth!.subject, { session, bookingId: String(booking._id) })
       const profile = await ArtistProfileModel.findOne({ _id: booking.artistId, userId: booking.publisherUserId, status: 'APPROVED', disabled: false }).session(session).lean()
       const consumer = await UserModel.findById(booking.consumerId).session(session).lean()
       if (!profile || !consumer || !['ACTIVE', 'NORMAL'].includes(consumer.status)) throw new AppError(403, 'CONTENT_NOT_PUBLIC', '关联账号或化妆师主页状态已变化，请重新核对')
@@ -107,7 +111,7 @@ router.patch('/:id', asyncHandler(async (req, res) => {
       await ArtistProfileModel.updateOne({ _id: profile._id }, { $inc: { reservationRevision: 1 } }, { session })
     }
     const previous = booking.status
-    const item = await BookingModel.findOneAndUpdate({ _id: id, status: previous, updatedAt: booking.updatedAt }, { $set: { status: body.status, statusReason: body.reason || '' } }, { session, new: true }).lean()
+    const item = await BookingModel.findOneAndUpdate({ _id: id, status: previous, updatedAt: booking.updatedAt }, { $set: { status: body.status, statusReason: body.reason || '', ...(body.status === 'CONFIRMED' ? { providerConsentReceiptId: body.consentReceiptId } : {}) } }, { session, new: true }).lean()
     if (!item) throw new AppError(409, 'BOOKING_STATE_CHANGED', '预约状态已变化，请刷新')
     if (['DECLINED', 'CANCELLED', 'COMPLETED'].includes(body.status)) {
       await releaseSchedule(session, booking._id)

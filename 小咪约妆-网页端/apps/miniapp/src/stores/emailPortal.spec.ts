@@ -1,11 +1,13 @@
+import { DEMO_LEGAL_SERVICE_STATUS } from '@makeup-tool/validation'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { AccountStatus, BookingStatus, CampaignStatus, ReviewStatus, UserRole, type BookingInput } from '@makeup-tool/contracts'
-import { toBookingInstant } from '@makeup-tool/validation'
+import { getLegalDocument, toBookingInstant } from '@makeup-tool/validation'
 import { useMakeupToolStore } from './makeupTool'
+import { configureLegalAccount, createDemoLegalConsent } from '@/services/legalConsent'
 import { hasVerifiedAccount } from '@/utils/accountVerification'
 
-vi.mock('@/services/api', () => ({ runtimeConfig: { isBrowser: true, isDemo: true, isApi: false, isCloud: false, allowAdminDemo: true }, clearSession: vi.fn(), setSessionInvalidationHandler: vi.fn(), hasPendingPhoneVerification: vi.fn(() => false), setPendingPhoneVerification: vi.fn() }))
+vi.mock('@/services/api', async () => ({ ...(await vi.importActual<typeof import('@/services/legalConsent')>('@/services/legalConsent')), runtimeConfig: { isBrowser: true, isDemo: true, isApi: false, isCloud: false, allowAdminDemo: true }, clearSession: vi.fn(), setSessionInvalidationHandler: vi.fn(), hasPendingPhoneVerification: vi.fn(() => false), setPendingPhoneVerification: vi.fn() }))
 let storage: Map<string, unknown>
 const booking: BookingInput = { artistId: 'artist-peach', serviceId: 'peach-daily', consumerName: '邮箱演示消费者', startAt: toBookingInstant('2026-10-15', '09:00'), endAt: toBookingInstant('2026-10-15', '10:00'), people: 1, location: '本机演示地点', notes: '', contactConfirmed: true, archiveConsent: true }
 beforeEach(() => {
@@ -22,6 +24,36 @@ async function emailRole(store: ReturnType<typeof useMakeupToolStore>, role: 'co
   expect(store.registered).toBe(true); expect(store.account?.emailBound).toBe(true); expect(store.account?.phoneBound).toBe(false)
 }
 
+
+function bookingConsent(store: ReturnType<typeof useMakeupToolStore>)
+{
+  configureLegalAccount(() => store.account)
+  const document = getLegalDocument('BOOKING_SERVICE')
+  return createDemoLegalConsent(
+  {
+    scene: document.scene,
+    documentId: document.id,
+    version: document.version,
+    contentHash: document.contentHash,
+    serviceContextHash: DEMO_LEGAL_SERVICE_STATUS.serviceContextHash,
+    accepted: true,
+    adultConfirmed: true,
+    dataProcessingConfirmed: true,
+    clientPlatform: 'web',
+  }).id
+}
+
+function createConsentedBooking(store: ReturnType<typeof useMakeupToolStore>, value: BookingInput)
+{
+  return store.createBooking({ ...value, consentReceiptId: bookingConsent(store) })
+}
+
+function updateConsentedBooking(store: ReturnType<typeof useMakeupToolStore>, id: string, status: BookingStatus, reason = '')
+{
+  const consentReceiptId = status === BookingStatus.CONFIRMED ? bookingConsent(store) : undefined
+  return store.updateBooking(id, status, reason, consentReceiptId)
+}
+
 describe('email-only browser business routes', () => {
   it('permits verified email only in browser mode and still rejects an unverified account or native email-only state', () => {
     expect(hasVerifiedAccount({ phoneBound: false, emailBound: true }, true)).toBe(true)
@@ -35,11 +67,11 @@ describe('email-only browser business routes', () => {
     const store = useMakeupToolStore(); store.hydrate(); await emailRole(store, 'consumer')
     expect(store.publicWorks.length).toBeGreaterThan(0)
     await store.toggleFavorite('work-01'); expect(store.isFavorite('work-01')).toBe(true)
-    const sent = await store.createBooking(booking)
+    const sent = await createConsentedBooking(store, booking)
     expect(sent.contactPhone).toBe(''); expect(sent.contactEmail).toBe('demo-consumer@example.invalid')
     await expect(store.loadClients()).rejects.toThrow('化妆师'); expect(() => store.setPortalRole('admin')).toThrow('权限')
     await emailRole(store, 'artist'); await store.loadBookings('artist')
-    await store.updateBooking(sent.id, BookingStatus.CONFIRMED)
+    await updateConsentedBooking(store, sent.id, BookingStatus.CONFIRMED)
     expect(store.bookings.find(item => item.id === sent.id)?.status).toBe(BookingStatus.CONFIRMED)
     await store.loadAvailability(); await store.loadNotifications()
     expect(store.notifications.some(item => item.bookingId === sent.id)).toBe(true)

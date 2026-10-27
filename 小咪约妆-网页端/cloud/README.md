@@ -2,15 +2,23 @@
 
 > **网页端当前部署以本文末尾“网页端附录”和 [上线与维护](../docs/web/上线与维护.md) 为准。** 下列微信专属身份与订阅步骤仅供已有有效小程序兼容参考，不能用于当前浏览器或注销中的旧 AppID。网页集合与索引使用 `deploy/` 的完整清单。
 
-本目录包括消费者、化妆师和管理团队共用的 CloudBase 后端。网页副本的 `build` 将生成 14 个独立云函数：auth、public、publisher、feedback、admin、assistant、booking、calendar、customer、notification、operations、reminder、analytics、favorites。构建成功不等于线上部署成功；本轮没有使用真实小程序凭据、真实用户手机号或实际发送微信消息。
+本目录包括消费者、化妆师和管理团队共用的 CloudBase 后端。网页副本的 `build` 将生成 15 个独立云函数：auth、legal、public、publisher、feedback、admin、assistant、booking、calendar、customer、notification、operations、reminder、analytics、favorites。构建成功不等于线上部署成功；本轮没有使用真实小程序凭据、真实用户手机号或实际发送微信消息。
 
 ## 部署顺序
 
-1. 在同一 CloudBase 环境创建集合：users、artistProfiles、works、appConfig、feedbackReports、moderationActions、assistantUsage、phoneBindings、bookings、scheduleDays、availabilityBlocks、clientRecords、notifications、campaigns、reminderGrants、reminderDeliveries。
+1. 在同一 CloudBase 环境创建集合：users、artistProfiles、works、appConfig、feedbackReports、moderationActions、assistantUsage、legalConsents、phoneBindings、bookings、scheduleDays、availabilityBlocks、clientRecords、notifications、campaigns、reminderGrants、reminderDeliveries。
 2. 对每个集合应用 `database.rules.deny-direct.json`，禁止客户端直接读写。客户端只可通过云函数访问角色范围内的数据，客户档案、绑定手机号和消息授权不得开放直接查询。
 3. 应用 `database.indexes.json`。`openid` 和 `artistProfiles.userId` 唯一索引应先处理历史重复记录再创建。`phoneBindings`、`scheduleDays`、提醒授权和发送状态通过确定性文档 ID 防止重复。
 4. 上传 `dist` 中每个云函数，安装其服务器依赖。auth 的 config.json 声明 `phonenumber.getPhoneNumber`；reminder 声明 `subscribeMessage.send` 和每 10 分钟的定时器。
 5. 初始化 appConfig、公开作品和资料。历史用户没有验证手机号时可登录并浏览，发布、预约、客户档案和管理操作须先通过微信手机号授权。公开文字举报继续允许游客提交，仅保存待审核反馈；举报入口不提供私有数据查询或举报队列读取。
+
+## 法律授权部署
+
+`legal` 云函数提供服务主体公示、本人协议确认及撤回接口。必须与其他业务函数一并部署，并预先创建 `legalConsents` 集合、应用 `database.indexes.json` 中的对应索引；该集合沿用 `database.rules.deny-direct.json`，禁止客户端直接读取或写入。账号只能经云函数访问本人的记录，预约凭证由服务端在同一事务中绑定。
+
+在相关云函数配置同一组真实服务端信息：`LEGAL_OPERATOR_NAME`、`LEGAL_CONTACT`。远程AI还须配置并核实 `LEGAL_AI_PROVIDER_NAME`、`LEGAL_AI_PROVIDER_CONTACT`、`LEGAL_AI_DATA_REGION` 及实际模型端点。名称、联系方式留空时，面部分析授权、新预约及接约保持关闭；远程AI信息不完整时不发送远程请求。本机演示记录不作为正式凭证。
+
+目标服务仅面向年满18周岁的用户，成年勾选属于本人声明，不代表实名年龄核验。消费者与化妆师分别确认本次预约；撤回不自动删除依法应保存的历史记录。生产保存期限、个人信息权利请求、投诉受理和账号注册所需的运营及身份服务商公示，须在正式开放前落实。构建或示例配置检查不代表已发布或完成这些经营条件。
 
 ## 身份、预约与数据隔离
 
@@ -50,8 +58,8 @@ reminder 的定时入口仅信任 cloud.getWXContext().SOURCE 为 wx_trigger，�
 网页副本通过 CloudBase Web SDK v3 的可信平台会话调用普通事件云函数。匿名会话仅用于公开浏览；手机 OTP 的号码归属由服务端身份目录验证，再将 UID 关联到原业务账户。不是客户端输入 openid、手机号或 role 就信任。原微信手机号唯一匹配时保留业务 ID，冲突须人工核验；真实手机号改绑保留资料、预约与云收藏，管理员权限按新号码重新计算。
 
 - 使用独立上海环境，开启匹配版本的匿名和手机号登录、安全域名及短信能力；不复用注销中的旧 AppID。
-- 按 [26 集合清单](../deploy/collections.json)、[完整索引](../deploy/database.indexes.json) 初始化，全部数据库和 [云存储](../deploy/storage.rules.json) 拒绝客户端直读写。新增网页身份、换绑恢复、媒体授权、云收藏及 5 个统计集合，原 16 集合继续保留。
-- `pnpm build:cloud` 生成原 12 加 analytics、favorites 共 14 函数；`pnpm prepare:deploy` 生成环境配置。没有真实环境只生成示例，不代表完成部署。
+- 按 [28 集合清单](../deploy/collections.json)、[完整索引](../deploy/database.indexes.json) 初始化，全部数据库和 [云存储](../deploy/storage.rules.json) 拒绝客户端直读写。新增网页身份、换绑恢复、媒体授权、云收藏及 5 个统计集合，原 16 集合继续保留。
+- `pnpm build:cloud` 生成原 12 加 legal、analytics、favorites 共 15 函数；`pnpm prepare:deploy` 生成环境配置。使用 `pnpm prepare:deploy --example` 只生成公开示例，不读取私有环境文件或改写本机正式配置。没有真实环境只生成示例，不代表完成部署。
 - 所有业务仅通过 SDK 调用；不开放裸 HTTP 网关，不信任参数中的平台身份或触发来源。图片由服务端校验、上传和按权限签发短时 URL。
 - auth、booking、analytics 配置同一私有 `ANALYTICS_HASH_SECRET`；assistant 的 DeepSeek 密钥只存私有环境。管理员白名单对全部函数保持一致。
 - 注册和预约统计在主业务成功后尽力写入，统计故障不撤销预约；禁止客户端伪造业务事件。浏览统计只含允许的页面和来源标签，不采集自拍、偏好、电话或完整 URL。

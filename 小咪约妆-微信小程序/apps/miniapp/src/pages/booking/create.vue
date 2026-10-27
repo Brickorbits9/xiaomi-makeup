@@ -6,9 +6,9 @@ import RegisteredInputGuard from '@/components/RegisteredInputGuard.vue'
 import { isRegistered } from '@/utils/authAccess'
 
 import PageIntro from '@/components/PageIntro.vue'
-import { computed, reactive, ref } from 'vue'
-import { onLoad, onShow } from '@dcloudio/uni-app'
-import type { Booking } from '@makeup-tool/contracts'
+import { computed, reactive, ref, watch } from 'vue'
+import { onHide, onLoad, onShow } from '@dcloudio/uni-app'
+import type { Booking, LegalConsentReceipt } from '@makeup-tool/contracts'
 import ConfirmedDemand from '@/components/ConfirmedDemand.vue'
 import ServiceFeeBreakdown from '@/components/ServiceFeeBreakdown.vue'
 import { readConfirmedDemand, type ConfirmedDemandHandoff } from '@/utils/demandHandoff'
@@ -21,9 +21,10 @@ import MakeupToolButton from '@/components/MakeupToolButton.vue'
 import MakeupToolHeader from '@/components/MakeupToolHeader.vue'
 import XiamiIcon from '@/components/XiamiIcon.vue'
 import ConsentCheckbox from '@/components/ConsentCheckbox.vue'
+import LegalConsentDialog from '@/components/LegalConsentDialog.vue'
 import MonthCalendar from '@/components/MonthCalendar.vue'
 import { bookingTime, localDate, toInstant, timeOptions } from '@/components/bookingPresentation'
-import { runtimeConfig } from '@/services/api'
+import { assertActiveLegalConsent, runtimeConfig } from '@/services/api'
 import { useMakeupToolStore } from '@/stores/makeupTool'
 import { navigate } from '@/utils/navigation'
 
@@ -37,6 +38,8 @@ const handoff = ref<ConfirmedDemandHandoff>()
 const handoffNotice = ref('')
 const showNotes = ref(false)
 const showRules = ref(false)
+const legalOpen = ref(false)
+const consentReceipt = ref<LegalConsentReceipt>()
 const profileNotice = ref<InstanceType<typeof GenderProfileNotice>>()
 const artist = computed(() => store.getPublicArtist(artistId.value))
 const genderError = computed(() => store.registered && artist.value ? getGenderBookingError(store.account?.personalProfile?.gender, artist.value.gender, artist.value.serviceGenderScope) : undefined)
@@ -44,7 +47,16 @@ const minimumDate = localDate(new Date())
 const maximumDate = localDate(new Date(Date.now() + 180 * 24 * 60 * 60 * 1000))
 const emptyForm = () => ({ serviceId: artist.value?.services[0]?.id || '', consumerName: '', date: localDate(new Date(Date.now() + 24 * 60 * 60 * 1000)), startTime: '10:00', endTime: '11:00', people: 1, location: '', notes: '', contactConfirmed: false, archiveConsent: false })
 const form = reactive(emptyForm())
-useAccountDraftReset(() => store.account, () => { const serviceId = form.serviceId; Object.assign(form, emptyForm(), { serviceId }); saved.value = undefined; handoff.value = undefined; handoffNotice.value = ''; showNotes.value = false; showRules.value = false; error.value = ''; submitting.value = false })
+useAccountDraftReset(() => store.account, () => { const serviceId = form.serviceId; Object.assign(form, emptyForm(), { serviceId }); saved.value = undefined; handoff.value = undefined; handoffNotice.value = ''; showNotes.value = false; showRules.value = false; error.value = ''; submitting.value = false; legalOpen.value = false; consentReceipt.value = undefined })
+watch(form, () =>
+{
+  if (!submitting.value) consentReceipt.value = undefined
+}, { deep: true, flush: 'sync' })
+onHide(() =>
+{
+  legalOpen.value = false
+  consentReceipt.value = undefined
+})
 const service = computed(() => artist.value?.services.find((item) => item.id === form.serviceId))
 const bookingDemand = computed(() => handoff.value ? { ...handoff.value.demand, date: form.date, people: Number(form.people), notes: form.notes.trim() } : undefined)
 const feeEstimate = computed(() => service.value ? createServiceFeeEstimate(service.value, Number(form.people)) : null)
@@ -104,11 +116,34 @@ async function submit() {
   if (handoff.value?.demand.finishTime && form.endTime > handoff.value.demand.finishTime) { error.value = `结束时间晚于需求中的最晚完成时间 ${handoff.value.demand.finishTime}，请先与化妆师协调。`; return }
   if (!form.contactConfirmed) { error.value = '请先在微信与化妆师确认服务及时间，再勾选确认。'; return }
   if (form.endTime <= form.startTime) { error.value = '结束时间应晚于开始时间，跨日服务请先与化妆师另行确认。'; return }
+  try
+  {
+    assertActiveLegalConsent(consentReceipt.value?.id || '', 'BOOKING_SERVICE')
+  }
+  catch
+  {
+    consentReceipt.value = undefined
+    legalOpen.value = true
+    return
+  }
   const isCurrent = captureAccountDraftSession(store)
   submitting.value = true
-  try { const result = await store.createBooking({ artistId: artistId.value, serviceId: form.serviceId, consumerName: form.consumerName.trim(), startAt: toInstant(form.date, form.startTime), endAt: toInstant(form.date, form.endTime), people: Number(form.people), location: form.location.trim(), notes: form.notes.trim(), ...(bookingDemand.value ? { demandSnapshot: bookingDemand.value } : {}), contactConfirmed: form.contactConfirmed, archiveConsent: form.archiveConsent }); if (isCurrent()) saved.value = result }
+  try { const result = await store.createBooking({ artistId: artistId.value, serviceId: form.serviceId, consumerName: form.consumerName.trim(), startAt: toInstant(form.date, form.startTime), endAt: toInstant(form.date, form.endTime), people: Number(form.people), location: form.location.trim(), notes: form.notes.trim(), ...(bookingDemand.value ? { demandSnapshot: bookingDemand.value } : {}), contactConfirmed: form.contactConfirmed, archiveConsent: form.archiveConsent, consentReceiptId: consentReceipt.value!.id }); if (isCurrent()) saved.value = result }
   catch (cause) { if (isCurrent()) error.value = cause instanceof Error ? cause.message : '预约提交失败，填写内容已保留' }
-  finally { if (isCurrent()) submitting.value = false }
+  finally { if (isCurrent()) { submitting.value = false; consentReceipt.value = undefined } }
+}
+async function acceptBookingConsent(receipt: LegalConsentReceipt)
+{
+  if (!legalOpen.value || receipt.scene !== 'BOOKING_SERVICE' || !isRegistered()) return
+  legalOpen.value = false
+  consentReceipt.value = receipt
+  await submit()
+}
+function cancelLegalConsent()
+{
+  legalOpen.value = false
+  consentReceipt.value = undefined
+  error.value = '未提交预约，你可以继续修改或返回浏览。'
 }
 function toHome() { uni.switchTab({ url: '/pages/home/index' }) }
 </script>
@@ -134,8 +169,10 @@ function toHome() { uni.switchTab({ url: '/pages/home/index' }) }
       <ConsentCheckbox :registration-required="true" v-model="form.contactConfirmed">我已通过微信与化妆师确认服务、时间及费用，理解申请需要对方接受。</ConsentCheckbox>
       <ConsentCheckbox :registration-required="true" v-model="form.archiveConsent">可选：允许这位化妆师基于本次预约建立私有客户档案，用于服务准备和后续预约联络。</ConsentCheckbox>
       <view v-if="error" class="form-error"><text>{{ error }}</text><button v-if="!submitting" @tap="registeredUiAction(load, $event)">重新检查档期</button></view>
-      <MakeupToolButton :loading="submitting" loading-label="正在提交预约" @tap="registeredUiAction(submit, $event)">{{ !store.signedIn || !store.account?.phoneBound ? '登录后提交预约' : '提交预约申请' }}</MakeupToolButton>
+      <text class="field-help">提交前会单独展示预约服务协议与风险提示。仅满 18 周岁用户可提交；可拒绝并返回浏览。客户建档授权仍由你自愿选择。</text>
+      <MakeupToolButton :loading="submitting" loading-label="正在提交预约" @tap="registeredUiAction(submit, $event)">{{ !store.signedIn || !store.account?.phoneBound ? '登录后提交预约' : '阅读风险与协议，提交预约' }}</MakeupToolButton>
     </template>
+    <LegalConsentDialog v-if="legalOpen" scene="BOOKING_SERVICE" @accept="registeredUiAction(acceptBookingConsent, $event)" @cancel="cancelLegalConsent" />
   </view>
 </template>
 

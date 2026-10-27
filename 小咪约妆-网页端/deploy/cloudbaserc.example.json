@@ -11,6 +11,14 @@
       "installDependency": true
     },
     {
+      "name": "legal",
+      "handler": "index.main",
+      "runtime": "Nodejs20.19",
+      "timeout": 20,
+      "memorySize": 256,
+      "installDependency": true
+    },
+    {
       "name": "public",
       "handler": "index.main",
       "runtime": "Nodejs20.19",

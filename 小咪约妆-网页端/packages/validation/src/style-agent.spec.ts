@@ -5,7 +5,7 @@ import { buildStylePlanLocally, generateStylePlanWithAssistant, normalizeFaceFea
 const features: FaceFeatureSummary = { version: 1, source: 'wechat-vk', faceShape: 'round', confidence: 'medium', eyeSpacing: 'balanced', eyeAspect: 'round', noseWidth: 'balanced', lipFullness: 'balanced' }
 const request: StyleAgentRequest = { features, preference: '希望自然清透，日常上课，不要太浓', scene: '日常', skinSelfReport: 'dry', useAi: false }
 const provider = { baseUrl: 'https://api.deepseek.com', apiKey: 'test-secret', model: 'deepseek-flash' }
-const aiRequest: StyleAgentRequest = { ...request, useAi: true, consentVersion: 'style-summary-v1' }
+const aiRequest: StyleAgentRequest = { ...request, useAi: true, consentVersion: 'style-summary-v1', consentReceiptId: 'test-consent-receipt' }
 const validResult = { interpretation: '喜欢自然轻薄的日常妆感。', recommendations: [
   { styleId: 'natural', reason: '清透底妆呼应自然日常的偏好。', tips: ['底妆薄涂，腮红向外轻轻晕开。'] },
   { styleId: 'rose', reason: '柔雾色彩可以提供轻柔的变化。', tips: ['唇颊选择相近色调。'] },
@@ -31,8 +31,8 @@ describe('妆造 agent 边界与本地规则', () => {
     expect(() => normalizeStyleAgentRequest({ ...request, scene: '场'.repeat(31) })).toThrow('场景')
     expect(() => normalizeStyleAgentRequest({ ...request, skinSelfReport: 'detected-oily' })).toThrow('自述')
     expect(() => normalizeStyleAgentRequest({ ...request, useAi: 'true' })).toThrow('请选择')
-    expect(() => normalizeStyleAgentRequest({ ...request, useAi: true })).toThrow('同意')
-    expect(() => normalizeStyleAgentRequest({ ...request, useAi: true, consentVersion: 'old' })).toThrow('同意')
+    expect(() => normalizeStyleAgentRequest({ ...request, useAi: true })).toThrow('授权')
+    expect(() => normalizeStyleAgentRequest({ ...request, useAi: true, consentVersion: 'old' })).toThrow('授权')
     expect(normalizeStyleAgentRequest(aiRequest)).toEqual(aiRequest)
   })
 
@@ -110,7 +110,7 @@ describe('妆造 agent 边界与本地规则', () => {
       { ...validResult, recommendations: [{ ...validResult.recommendations[0], styleId: 'stage' }, ...validResult.recommendations.slice(1)] },
     ]
     for (const raw of replacements) expect(() => normalizeStyleAgentResult(raw, aiRequest)).toThrow()
-    for (const unsafe of ['颜值打分90', '年龄18岁', '种族分析', '皮炎诊断', '你有焦虑情绪', '你的缺点需要矫正', 'https://example.test/', '<script>alert(1)</script>', '保证100%有效', '微信号makeup']) {
+    for (const unsafe of ['颜值打分90', '年龄18岁', '种族分析', '皮炎诊断', '你有焦虑情绪', '你的缺点需要矫正', '你是废物', '滚开蠢货', '你是傻逼脑残', '去死', 'https://example.test/', '<script>alert(1)</script>', '保证100%有效', '微信号makeup']) {
       expect(() => normalizeStyleAgentResult({ ...validResult, interpretation: unsafe }, aiRequest)).toThrow()
       expect(() => normalizeStyleAgentResult({ ...validResult, recommendations: [{ ...validResult.recommendations[0], tips: [unsafe] }, ...validResult.recommendations.slice(1)] }, aiRequest)).toThrow()
     }

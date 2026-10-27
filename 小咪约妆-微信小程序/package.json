@@ -1,6 +1,6 @@
 {
   "name": "makeup-tool",
-  "version": "1.1.0",
+  "version": "1.2.1",
   "private": true,
   "description": "小咪约妆：校园内妆造预约服务一站式平台（中大珠海、华师大学城开放）",
   "packageManager": "pnpm@10.13.1",

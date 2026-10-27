@@ -1,11 +1,14 @@
 <script setup lang="ts">
+import { captureAccountDraftSession, useAccountDraftReset } from '@/utils/accountDraft'
 import { registeredUiAction } from '@/utils/registeredUi'
 import { useConfirmedAction } from '@/utils/useConfirmedAction'
 import { requestLogin } from '@/utils/authAccess'
 
 import PageIntro from '@/components/PageIntro.vue'
 import { computed, ref } from 'vue'
-import { BookingStatus, ReviewStatus, UserRole } from '@makeup-tool/contracts'
+import { type LegalConsentReceipt, BookingStatus, ReviewStatus, UserRole } from '@makeup-tool/contracts'
+import LegalConsentDialog from '@/components/LegalConsentDialog.vue'
+import { onHide } from '@dcloudio/uni-app'
 import BookingCard from '@/components/BookingCard.vue'
 import GenderProfileNotice from '@/components/GenderProfileNotice.vue'
 import { isGender, bookingCalendarDate, bookingOverlaps } from '@makeup-tool/validation'
@@ -30,6 +33,13 @@ const confirmAction = useConfirmedAction(store)
 const loading = ref(false)
 const loggingIn = ref(false)
 const busyId = ref('')
+const legalBookingId = ref('')
+useAccountDraftReset(() => store.account, () =>
+{
+  legalBookingId.value = ''
+  busyId.value = ''
+})
+onHide(() => { legalBookingId.value = '' })
 const profileNotice = ref<InstanceType<typeof GenderProfileNotice>>()
 const showManagement = ref(false)
 const showNotifications = ref(false)
@@ -84,11 +94,16 @@ async function update(id: string, status: BookingStatus) {
   if (busyId.value) return
   if (status === BookingStatus.CONFIRMED && !isGender(store.account?.personalProfile?.gender)) { error.value = '接受新预约前，请先填写本人性别。'; profileNotice.value?.open(); return }
   if (status === BookingStatus.CONFIRMED && !store.currentPublisher?.serviceGenderScope) { error.value = '接受新预约前，请先在化妆师主页选择接约范围。'; return }
+  if (status === BookingStatus.CONFIRMED)
+  {
+    legalBookingId.value = id
+    return
+  }
   const needsReason = [BookingStatus.DECLINED, BookingStatus.CANCELLED].includes(status)
   await confirmAction(
     () => needsReason
       ? uni.showModal({ title: status === BookingStatus.DECLINED ? '暂不接受这次预约' : '取消预约', editable: true, placeholderText: '填写原因，方便消费者另作安排', confirmText: '确认处理' })
-      : uni.showModal({ title: status === BookingStatus.CONFIRMED ? '确认接受预约？' : '确认服务已完成？', content: status === BookingStatus.CONFIRMED ? '接受后此时段将被锁定。请确认你已在微信与消费者沟通过服务细节。' : '请在完成实际服务后标记，记录会保留在历史预约。' }),
+      : uni.showModal({ title: '确认服务已完成？', content: '请在完成实际服务后标记，记录会保留在历史预约。' }),
     async (result) => {
       if (!result.confirm) return
       const reason = String(result.content || '').trim()
@@ -102,6 +117,31 @@ async function update(id: string, status: BookingStatus) {
 }
 async function subscribe(id: string) { try { await store.requestBookingReminder(id); uni.showToast({ title: '提醒授权已记录', icon: 'none' }) } catch (cause) { error.value = cause instanceof Error ? cause.message : '暂时无法设置提醒' } }
 async function markRead(id: string) { try { await store.readNotification(id) } catch (cause) { error.value = cause instanceof Error ? cause.message : '标记失败' } }
+function cancelLegalConsent()
+{
+  legalBookingId.value = ''
+}
+async function acceptBookingConsent(receipt: LegalConsentReceipt)
+{
+  const id = legalBookingId.value
+  legalBookingId.value = ''
+  if (!id || busyId.value) return
+  const isCurrent = captureAccountDraftSession(store)
+  busyId.value = id
+  error.value = ''
+  try
+  {
+    await store.updateBooking(id, BookingStatus.CONFIRMED, '', receipt.id)
+  }
+  catch (cause)
+  {
+    if (isCurrent()) error.value = cause instanceof Error ? cause.message : '预约未接受，请重试。'
+  }
+  finally
+  {
+    if (isCurrent()) busyId.value = ''
+  }
+}
 </script>
 <template>
   <view class="page workspace-page"><MakeupToolHeader back title="化妆师工作台"/><PageIntro kicker="ARTIST WORKSPACE" title="安排好每一次" icon="brush" /><PortalEntry active="artist"/>
@@ -122,6 +162,7 @@ async function markRead(id: string) { try { await store.readNotification(id) } c
       <button class="workspace-panel-toggle" @tap="registeredUiAction(() => { showNotifications = !showNotifications })"><view><text>通知与提醒</text><text>{{ store.notifications.filter((item) => !item.readAt).length }} 条未读 · {{ browser ? '应用内通知与日历' : store.reminderSettings.enabled ? '微信提醒已配置' : '微信提醒待配置' }}</text></view><XiamiIcon :name="showNotifications ? 'close' : 'chevron-down'" :size="18"/></button>
       <template v-if="showNotifications"><view class="reminder-card"><text>{{ browser ? '网页端可查看应用内通知，并将已确认预约加入设备日历。微信订阅消息需要在小程序中授权。' : '在已确认预约卡上点击“授权微信提醒”，为本次预约主动授权。微信送达以实际结果为准。' }}</text><text v-if="runtimeConfig.isDemo" class="field-help">演示通知只保存在本机，日历提醒需在设备中确认导入。</text></view><view class="stack"><button v-for="item in store.notifications.slice(0, 8)" :key="item.id" class="notification-card surface" :class="{ read: item.readAt }" @tap="registeredUiAction(() => { markRead(item.id) })"><view><text>{{ item.title }}</text><text>{{ item.readAt ? '已读' : '标为已读' }}</text></view><text>{{ item.body }}</text></button></view><view v-if="!store.notifications.length" class="quiet-empty">暂时没有工作动态</view></template>
     </template>
+    <LegalConsentDialog v-if="legalBookingId" scene="BOOKING_SERVICE" cancel-label="暂不接受，返回预约" @accept="registeredUiAction(acceptBookingConsent, $event)" @cancel="cancelLegalConsent" />
   </view>
 </template>
 <style scoped lang="scss">

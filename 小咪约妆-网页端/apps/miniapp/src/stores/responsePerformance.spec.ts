@@ -10,7 +10,7 @@ const api = vi.hoisted(() => ({
   getPublicCatalog: vi.fn(), getModerationQueue: vi.fn(), moderate: vi.fn(),
   savePublisherWork: vi.fn(), savePublisherProfile: vi.fn(), loginPublisher: vi.fn(),
 }))
-vi.mock('@/services/api', () => api)
+vi.mock('@/services/api', async () => ({ ...(await vi.importActual<typeof import('@/services/legalConsent')>('@/services/legalConsent')), ...api }))
 const catalog = () => ({ config: structuredClone(demoConfig), artists: structuredClone(demoArtists), works: structuredClone(demoWorks) })
 function deferred<T>() { let resolve!: (value: T) => void, reject!: (reason: Error) => void; const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no }); return { promise, resolve, reject } }
 beforeEach(() => {

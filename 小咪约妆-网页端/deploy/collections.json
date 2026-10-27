@@ -60,6 +60,14 @@
       }
     },
     {
+      "name": "legalConsents",
+      "description": "账号关联的成年声明、协议及公示主体版本、确认/撤回状态与预约绑定；不保存自拍或面部点位",
+      "rules": {
+        "read": false,
+        "write": false
+      }
+    },
+    {
       "name": "phoneBindings",
       "description": "已验证手机号唯一业务账号关联",
       "rules": {

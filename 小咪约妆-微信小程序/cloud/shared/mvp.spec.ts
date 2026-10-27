@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createHash } from 'node:crypto'
 import { AccountStatus, BookingStatus, CampaignStatus, ErrorCode, FeedbackReason, ReviewStatus, UserRole, type ApiResult, type ArtistProfile, type AuthSession, type AvailabilityBlock, type Booking, type Campaign, type ClientRecord, type FeedbackReport, type ManagedAccount, type PlatformNotification, type PublicCatalog, type SessionUser, type Work } from '@makeup-tool/contracts'
-import { bookingCalendarDate, toBookingInstant } from '@makeup-tool/validation'
+import { getLegalServiceStatus, getLegalDocument, bookingCalendarDate, toBookingInstant } from '@makeup-tool/validation'
 
 const memory = vi.hoisted(() => {
   const collections = new Map<string, Map<string, Record<string, unknown>>>()
@@ -55,6 +55,7 @@ const memory = vi.hoisted(() => {
 
 vi.mock('wx-server-sdk', () => ({ default: { DYNAMIC_CURRENT_ENV: 'test', init: vi.fn(), database: () => memory.database, getWXContext: () => ({ OPENID: memory.context.openid, APPID: 'test-app', SOURCE: memory.context.source }), openapi: { phonenumber: { getPhoneNumber: memory.phoneApi }, subscribeMessage: { send: memory.messageApi } } } }))
 
+import { main as legalMain } from '../functions/legal/index'
 import { main as auth } from '../functions/auth/index'
 import { sessionUser } from './runtime'
 import type { CloudUser } from './runtime'
@@ -73,13 +74,31 @@ import { main as reminder } from '../functions/reminder/index'
 import { runReminders } from './reminders'
 
 type Main = (event: { action: string; payload: unknown }, context: { requestId: string }) => Promise<ApiResult<unknown>>
+function legalFixturePayload(main: Main, action: string, value: unknown): unknown
+{
+  if (!value || typeof value !== 'object') return value
+  const payload = value as Record<string, unknown>
+  const scene = main === bookingMain && (action === 'create' || action === 'update' && payload.status === 'CONFIRMED') ? 'BOOKING_SERVICE' : main === assistant && payload.useAi === true ? 'STYLE_AI_SUMMARY' : undefined
+  if (!scene || payload.consentReceiptId) return payload
+  return { ...payload, consentReceiptId: consentFixture(scene) }
+}
+function consentFixture(scene: 'BOOKING_SERVICE' | 'STYLE_AI_SUMMARY' | 'FACE_LOCAL_ANALYSIS' = 'BOOKING_SERVICE')
+{
+  const document = getLegalDocument(scene)
+  const user = [...memory.records('users').values()].find(item => item.openid === memory.context.openid)
+  const id = `fixture-consent-${memory.records('legalConsents').size}`
+  memory.records('legalConsents').set(id, { id, scene, documentId: document.id, version: document.version, contentHash: document.contentHash, serviceContextHash: getLegalServiceStatus(process.env).serviceContextHash, accepted: true, adultConfirmed: true, dataProcessingConfirmed: true, clientPlatform: 'wechat', subjectId: user?.id || 'unregistered-fixture', subjectType: 'account', acceptedAt: new Date().toISOString(), recordMode: 'server', operatorName: '测试运营主体', contact: 'test@example.test', ...(scene === 'STYLE_AI_SUMMARY' ? { aiProviderName: 'DeepSeek', aiProviderContact: 'privacy@deepseek.com', aiDataRegion: 'CN' } : {}) })
+  return id
+}
 async function call<T>(main: Main, action: string, payload: unknown = {}): Promise<T> {
+  payload = legalFixturePayload(main, action, payload)
   const result = await main({ action, payload }, { requestId: 'test-request' })
   expect(result.ok, result.ok ? undefined : result.error.message).toBe(true)
   if (!result.ok) throw new Error(result.error.message)
   return result.data as T
 }
 async function failure(main: Main, action: string, payload: unknown = {}) {
+  payload = legalFixturePayload(main, action, payload)
   const result = await main({ action, payload }, { requestId: 'test-request' })
   expect(result.ok).toBe(false)
   if (result.ok) throw new Error('expected failure')
@@ -90,6 +109,12 @@ const profileForm = () => ({ serviceGenderScope: 'all', displayName: '测试妆�
 const workForm = () => ({ image: 'cloud://test/work.png', title: '清透写真妆', description: '测试用清透写真妆，包含简单发型。', tags: ['自然'], style: '写真妆', scene: '写真拍摄', areaId: 'sysu-zhuhai', referencePrice: 300, rightsConfirmed: true })
 
 beforeEach(() => {
+  process.env.LEGAL_OPERATOR_NAME = '测试运营主体'
+  process.env.LEGAL_CONTACT = 'test@example.test'
+  process.env.LEGAL_AI_PROVIDER_NAME = 'DeepSeek'
+  process.env.LEGAL_AI_PROVIDER_CONTACT = 'privacy@deepseek.com'
+  process.env.LEGAL_AI_DATA_REGION = 'CN'
+  process.env.AI_API_BASE_URL = 'https://api.deepseek.com'
   process.env.ADMIN_PHONES = ''
   process.env.ADMIN_OPENIDS = 'test-admin'
   memory.collections.clear(); memory.context.openid = 'new-publisher'; memory.context.source = 'wx_client'; memory.faults.usageUnavailable = false; memory.faults.visitorWrite = false; memory.faults.beforeTransaction = undefined; memory.phoneApi.mockClear(); memory.messageApi.mockClear()
@@ -171,6 +196,7 @@ describe('persistent Cloud AI daily quotas', () => {
     expect(await call(assistant, 'status')).toMatchObject({ configured: true })
     expect(await call(assistant, 'parse', { text: '中大珠海写真', config: assistantConfig, useAi: false })).toMatchObject({ source: 'rules' })
     vi.stubEnv('DEEPSEEK_API_KEY', '')
+    await consumerFixture()
     expect(await call(assistant, 'parse', { text: '中大珠海写真', config: assistantConfig, useAi: true })).toMatchObject({ source: 'rules' })
     vi.stubEnv('DEEPSEEK_API_KEY', 'unit-test-placeholder')
     expect((await failure(assistant, 'parse', { text: '中大珠海写真', config: {}, useAi: true })).code).toBe(ErrorCode.VALIDATION_ERROR)
@@ -217,6 +243,7 @@ describe('persistent Cloud AI daily quotas', () => {
     vi.stubEnv('DEEPSEEK_API_KEY', 'unit-test-placeholder')
     vi.stubEnv('AI_DAILY_VISITOR_LIMIT', '1')
     vi.stubEnv('AI_DAILY_GLOBAL_LIMIT', '200')
+    await consumerFixture()
     const transport = vi.fn().mockRejectedValue(new Error('provider unavailable'))
     vi.stubGlobal('fetch', transport)
     expect(await call(assistant, 'parse', { text: '中大珠海写真', config: assistantConfig, useAi: true })).toMatchObject({ source: 'rules' })
@@ -454,7 +481,7 @@ describe('CloudBase three portals', () => {
   it('reserves a slot atomically against overlapping requests, releases cancellation and scopes private booking and calendar data', async () => {
     const { user: artistUser, profile } = await artistFixture()
     const consumer = await consumerFixture()
-    const input = bookingForm(profile.id)
+    const input = { ...bookingForm(profile.id), consentReceiptId: consentFixture() }
     const attempts = await Promise.all(Array.from({ length: 8 }, () => bookingMain({ action: 'create', payload: { ...input, demandSnapshot: { areaId: 'sysu-zhuhai', scene: '写真拍摄', style: '', people: 1, date: bookingCalendarDate(input.startAt), notes: '核对过的需求', identity: 'forged' }, consumerId: 'forged', contactPhone: '13800000000', status: BookingStatus.CONFIRMED, feeRule: { consumerRateBps: 0 }, feeEstimate: { baseAmountCents: 1 }, paymentStatus: 'PAID' } }, { requestId: 'race' })))
     expect(attempts.filter((result) => result.ok)).toHaveLength(1)
     const success = attempts.find((result) => result.ok)!
@@ -475,7 +502,7 @@ describe('CloudBase three portals', () => {
     expect((await failure(bookingMain, 'update', { id: booking.id, status: BookingStatus.CANCELLED, reason: '越权操作测试' })).code).toBe(ErrorCode.PERMISSION_DENIED)
     memory.context.openid = 'consumer-a'
     await call(bookingMain, 'update', { id: booking.id, status: BookingStatus.CANCELLED, reason: '时间调整' })
-    await call(bookingMain, 'create', input)
+    await call(bookingMain, 'create', { ...input, consentReceiptId: consentFixture() })
     memory.context.openid = 'new-publisher'
     expect(await call<Booking[]>(bookingMain, 'list', { scope: 'artist' })).toHaveLength(2)
     expect((await failure(calendar, 'create', { startAt: input.startAt, endAt: input.endAt, note: '私人事项' })).code).toBe(ErrorCode.VALIDATION_ERROR)
@@ -693,7 +720,7 @@ describe('Cloud gender policy enforcement beyond the UI', () => {
     memory.records('artistProfiles').get(artist.profile.id)!.serviceGenderScope = scope
     // A stale or forged public profile value never replaces the account self-report.
     memory.records('artistProfiles').get(artist.profile.id)!.gender = 'female'
-    const result = await bookingMain({ action: 'create', payload: bookingForm(artist.profile.id) }, { requestId: 'gender-create' })
+    const result = await bookingMain({ action: 'create', payload: { ...bookingForm(artist.profile.id), consentReceiptId: consentFixture() } }, { requestId: 'gender-create' })
     expect(result.ok).toBe(allowed)
     expect(memory.records('bookings').size).toBe(allowed ? 1 : 0)
   })
@@ -842,5 +869,137 @@ describe('CloudBase public availability deadline boundaries', () =>
     expect(snapshot.artists).toEqual([{ artistId: profile.id, checked: true, busy: [{ startAt: toBookingInstant(date, '11:00'), endAt: toBookingInstant(date, '13:00') }, { startAt: toBookingInstant(date, '15:00'), endAt: toBookingInstant(date, '16:00') }] }])
     expect(memory.collections).toEqual(before)
     expect(memory.records('bookings').get('deadline-10')!.status).toBe(BookingStatus.REQUESTED)
+  })
+})
+
+function legalInput(scene: 'FACE_LOCAL_ANALYSIS' | 'STYLE_AI_SUMMARY' | 'BOOKING_SERVICE' = 'BOOKING_SERVICE')
+{
+  const document = getLegalDocument(scene)
+  return { scene, documentId: document.id, version: document.version, contentHash: document.contentHash, serviceContextHash: getLegalServiceStatus(process.env).serviceContextHash, accepted: true, adultConfirmed: true, dataProcessingConfirmed: true, clientPlatform: 'wechat' }
+}
+
+describe('Cloud法律凭证不可绕过服务端校验', () =>
+{
+  it('主体空白关闭正式入口但保留撤回渠道，本机演示凭证不充当云凭证', async () =>
+  {
+    const { profile } = await artistFixture()
+    await consumerFixture()
+    process.env.LEGAL_OPERATOR_NAME = ''
+    expect(await call(legalMain, 'status')).toMatchObject({ ready: false, aiReady: false, recordMode: 'server' })
+    const created = await legalMain({ action: 'create', payload: legalInput() }, {})
+    expect(created.ok).toBe(false)
+    const booked = await bookingMain({ action: 'create', payload: bookingForm(profile.id) }, {})
+    expect(booked.ok).toBe(false)
+    const transport = vi.fn()
+    vi.stubGlobal('fetch', transport)
+    const ai = await assistant({ action: 'parse', payload: { text: '自然妆', config: { areas: [], styleTags: [], sceneTags: [] }, useAi: true, consentReceiptId: 'device-demo-only' } }, {})
+    expect(ai.ok).toBe(false)
+    expect(transport).not.toHaveBeenCalled()
+    expect(memory.records('legalConsents').size).toBe(0)
+    expect(memory.records('bookings').size).toBe(0)
+  })
+
+  it('成年、协议和数据处理必须分别为true，拒绝过期hash和客户端主体时间', async () =>
+  {
+    const { user } = await consumerFixture()
+    for (const invalid of [{ adultConfirmed: false }, { accepted: false }, { dataProcessingConfirmed: false }, { adultConfirmed: undefined }, { version: 'old' }, { contentHash: 'forged' }, { subjectId: 'other-account' }, { acceptedAt: 'forged-time' }, { serviceContextHash: 'forged' }, { photo: 'data:image/png;base64,abc' }])
+    {
+      const result = await legalMain({ action: 'create', payload: { ...legalInput(), ...invalid } }, {})
+      expect(result.ok).toBe(false)
+    }
+    expect(memory.records('legalConsents').size).toBe(0)
+    const result = await legalMain({ action: 'create', payload: legalInput() }, {})
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    const receipt = result.data as { id: string; acceptedAt: string }
+    expect(Number.isFinite(Date.parse(receipt.acceptedAt))).toBe(true)
+    expect(memory.records('legalConsents').get(receipt.id)).toMatchObject({ subjectId: user.id, adultConfirmed: true, operatorName: '测试运营主体', processingBasis: 'CONSENT', retentionBasis: 'CONSENT_PROOF_AND_DISPUTE_HANDLING' })
+    expect(JSON.stringify(memory.records('legalConsents').get(receipt.id))).not.toMatch(/photo|landmarks|birth|identityCard|ipAddress/)
+  })
+
+  it('服务主体展示上下文变更后拒绝旧确认，不写入新凭证', async () =>
+  {
+    await consumerFixture()
+    const input = legalInput()
+    process.env.LEGAL_CONTACT = 'changed@example.test'
+    expect((await legalMain({ action: 'create', payload: input }, {})).ok).toBe(false)
+    expect(memory.records('legalConsents').size).toBe(0)
+  })
+
+  it('缺少、跨账号、不同场景、已撤回以及伪造的设备凭证均不能创建预约', async () =>
+  {
+    const { profile } = await artistFixture()
+    const owner = await consumerFixture()
+    const id = consentFixture()
+    const faceId = consentFixture('FACE_LOCAL_ANALYSIS')
+    const withdrawn = consentFixture()
+    await call(legalMain, 'withdraw', { id: withdrawn })
+    const demoId = consentFixture()
+    memory.records('legalConsents').get(demoId)!.recordMode = 'device-demo'
+    for (const consentReceiptId of [undefined, 'forged', faceId, withdrawn, demoId])
+    {
+      const result = await bookingMain({ action: 'create', payload: { ...bookingForm(profile.id), consentReceiptId } }, {})
+      expect(result.ok).toBe(false)
+    }
+    await consumerFixture('consumer-b')
+    const crossAccount = await bookingMain({ action: 'create', payload: { ...bookingForm(profile.id), consentReceiptId: id } }, {})
+    expect(crossAccount.ok).toBe(false)
+    const withdrawOther = await legalMain({ action: 'withdraw', payload: { id } }, {})
+    expect(withdrawOther.ok).toBe(false)
+    expect(memory.records('bookings').size).toBe(0)
+    expect(memory.records('legalConsents').get(id)?.subjectId).toBe(owner.user.id)
+    expect(memory.records('legalConsents').get(withdrawn)?.withdrawnAt).toEqual(expect.any(String))
+  })
+
+  it('双方接受凭证独立绑定，同一预约事务失败时撤销凭证绑定', async () =>
+  {
+    const { profile } = await artistFixture()
+    await consumerFixture()
+    const consumerReceipt = consentFixture()
+    const first = await bookingMain({ action: 'create', payload: { ...bookingForm(profile.id), consentReceiptId: consumerReceipt } }, {})
+    expect(first.ok).toBe(true)
+    if (!first.ok) return
+    const booking = first.data as Booking
+    expect(memory.records('legalConsents').get(consumerReceipt)?.bookingId).toBe(booking.id)
+    const secondReceipt = consentFixture()
+    const collision = await bookingMain({ action: 'create', payload: { ...bookingForm(profile.id), consentReceiptId: secondReceipt } }, {})
+    expect(collision.ok).toBe(false)
+    expect(memory.records('legalConsents').get(secondReceipt)).not.toHaveProperty('bookingId')
+    expect(memory.records('bookings').size).toBe(1)
+    memory.context.openid = 'new-publisher'
+    expect((await bookingMain({ action: 'update', payload: { id: booking.id, status: BookingStatus.CONFIRMED } }, {})).ok).toBe(false)
+    expect((await bookingMain({ action: 'update', payload: { id: booking.id, status: BookingStatus.CONFIRMED, consentReceiptId: consumerReceipt } }, {})).ok).toBe(false)
+    const providerReceipt = consentFixture()
+    const confirmed = await bookingMain({ action: 'update', payload: { id: booking.id, status: BookingStatus.CONFIRMED, consentReceiptId: providerReceipt } }, {})
+    expect(confirmed.ok).toBe(true)
+    expect(memory.records('bookings').get(booking.id)).toMatchObject({ consentReceiptId: consumerReceipt, providerConsentReceiptId: providerReceipt })
+    expect(memory.records('legalConsents').get(providerReceipt)?.bookingId).toBe(booking.id)
+    memory.context.openid = 'consumer-a'
+    const reused = await bookingMain({ action: 'create', payload: { ...bookingForm(profile.id, 12), consentReceiptId: consumerReceipt } }, {})
+    expect(reused.ok).toBe(false)
+    const withdrawn = await call<{ withdrawnAt: string }>(legalMain, 'withdraw', { id: consumerReceipt })
+    expect(withdrawn.withdrawnAt).toEqual(expect.any(String))
+    expect(memory.records('legalConsents').get(consumerReceipt)?.bookingId).toBe(booking.id)
+    expect(memory.records('bookings').has(booking.id)).toBe(true)
+  })
+
+  it('远程需求AI必须核对同账户有效凭证及接收方，失败前不调用模型', async () =>
+  {
+    await consumerFixture()
+    vi.stubEnv('DEEPSEEK_API_KEY', 'unit-test-placeholder')
+    const id = consentFixture('STYLE_AI_SUMMARY')
+    const input = { text: '中大珠海自然妆', config: { areas: [{ id: 'sysu-zhuhai', name: '中大珠海', shortName: '中大珠海', enabled: true }], styleTags: ['日常妆'], sceneTags: ['日常'] }, useAi: true }
+    const transport = vi.fn(async () => { throw new Error('provider unavailable') })
+    vi.stubGlobal('fetch', transport)
+    expect((await assistant({ action: 'parse', payload: input }, {})).ok).toBe(false)
+    await call(legalMain, 'withdraw', { id })
+    expect((await assistant({ action: 'parse', payload: { ...input, consentReceiptId: id } }, {})).ok).toBe(false)
+    const next = consentFixture('STYLE_AI_SUMMARY')
+    process.env.LEGAL_AI_DATA_REGION = ''
+    expect((await assistant({ action: 'parse', payload: { ...input, consentReceiptId: next } }, {})).ok).toBe(false)
+    expect(transport).not.toHaveBeenCalled()
+    process.env.LEGAL_AI_DATA_REGION = 'CN'
+    expect((await assistant({ action: 'parse', payload: { ...input, consentReceiptId: next } }, {})).ok).toBe(true)
+    expect(transport).toHaveBeenCalledTimes(1)
   })
 })

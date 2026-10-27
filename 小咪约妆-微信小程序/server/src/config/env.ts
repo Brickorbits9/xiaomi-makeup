@@ -4,6 +4,8 @@ import { z } from 'zod'
 import { projectRoot } from './paths.js'
 loadEnv({ path: resolve(projectRoot, '.env'), quiet: true })
 const schema = z.object({
+  LEGAL_OPERATOR_NAME: z.string().default(''), LEGAL_CONTACT: z.string().default(''),
+  LEGAL_AI_PROVIDER_NAME: z.string().default(''), LEGAL_AI_PROVIDER_CONTACT: z.string().default(''), LEGAL_AI_DATA_REGION: z.string().default(''),
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'), PORT: z.coerce.number().int().positive().default(3000),
   MONGODB_URI: z.string().min(1).default('mongodb://127.0.0.1:27017/makeup_tool'), JWT_SECRET: z.string().min(32).default('development-only-secret-change-me-now'), JWT_EXPIRES_IN: z.string().default('7d'),
   CORS_ORIGINS: z.string().default('http://localhost:5173'), PUBLIC_BASE_URL: z.string().url().default('http://localhost:3000'), WECHAT_APP_ID: z.string().default(''), WECHAT_APP_SECRET: z.string().default(''),

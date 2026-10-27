@@ -52,7 +52,7 @@ function clientKeyboard(event: KeyboardEvent) {
 function chooseMethod(value: 'email' | 'phone') { if (busyAny.value || value === 'phone' && !phoneServiceAvailable) return; method.value = value; code.value = ''; error.value = ''; status.value = '' }
 function validateConsent() {
   if (consent.value) return true
-  error.value = changingPhone.value ? '请确认新号码属于本人。' : '请先阅读并同意隐私说明。'
+  error.value = changingPhone.value ? '请确认新号码属于本人。' : '请确认已满18周岁并阅读、同意隐私说明。'
   return false
 }
 function startCountdown(seconds: number) {
@@ -103,6 +103,7 @@ function openPhoneChange() {
 }
 async function demoLogin(role: 'consumer' | 'artist' | 'admin') {
   if (busyAny.value || !runtimeConfig.isDemo) return
+  if (!validateConsent()) return
   busy.value = true; error.value = ''
   try {
     if (role === 'admin') store.signInAsAdminDemo()
@@ -145,6 +146,7 @@ async function demoLogin(role: 'consumer' | 'artist' | 'admin') {
     </template>
     <template v-else>
       <PageIntro kicker="WELCOME TO MILOW" title="选择你的客户端" :description="runtimeConfig.isDemo ? '独立演示，不发送邮件或短信。' : '验证邮箱，即可开启服务。'" />
+      <text class="web-login-help">本服务仅面向年满18周岁用户。年龄确认属于本人声明，不代表平台已实名核验年龄。</text>
       <view class="web-client-options" role="radiogroup" aria-label="选择客户端" @keydown="clientKeyboard">
         <button class="web-client-choice" :class="{ selected: client === 'consumer' }" role="radio" aria-label="消费者端" :tabindex="client === 'consumer' ? 0 : -1" :aria-checked="client === 'consumer'" :disabled="busyAny" @tap="chooseClient('consumer')"><view><XiamiIcon name="user" :size="28" /><XiamiIcon v-if="client === 'consumer'" name="check" :size="18" /></view><text>消费者端</text><text>找灵感 · 约妆造</text></button>
         <button class="web-client-choice" :class="{ selected: client === 'artist' }" role="radio" aria-label="化妆师端" :tabindex="client === 'artist' ? 0 : -1" :aria-checked="client === 'artist'" :disabled="busyAny" @tap="chooseClient('artist')"><view><XiamiIcon name="brush" :size="28" /><XiamiIcon v-if="client === 'artist'" name="check" :size="18" /></view><text>化妆师端</text><text>发作品 · 管档期</text></button>
@@ -155,6 +157,7 @@ async function demoLogin(role: 'consumer' | 'artist' | 'admin') {
       </view>
       <template v-if="runtimeConfig.isDemo">
         <view class="web-demo-note"><XiamiIcon name="shield" :size="22" /><text>{{ method === 'email' ? '邮箱验证演示，不要求绑定手机号。' : '手机号验证演示。' }} 使用虚拟账户与示例数据，不发送验证码。</text></view>
+        <view class="web-login-consent"><button class="web-login-check" role="checkbox" :aria-checked="consent" aria-label="确认年满18周岁并同意隐私说明" :disabled="busyAny" @tap="consent = !consent"><view :class="{ checked: consent }"><XiamiIcon v-if="consent" name="check" tone="white" :size="14" /></view></button><text>我确认已满18周岁，已阅读并同意</text><button class="web-login-link" :disabled="busyAny" @tap="navigate('/pages/legal/index', { type: 'privacy' })">《隐私说明》</button></view>
         <MakeupToolButton class="web-login-submit" :loading="busy" loading-label="正在准备演示身份" @tap="demoLogin(client)">体验{{ clientName }}<XiamiIcon name="arrow-right" tone="white" :size="18" /></MakeupToolButton>
         <MakeupToolButton v-if="runtimeConfig.allowAdminDemo" class="web-login-secondary" variant="secondary" :disabled="busy" @tap="demoLogin('admin')">体验管理后台</MakeupToolButton>
       </template>
@@ -166,7 +169,7 @@ async function demoLogin(role: 'consumer' | 'artist' | 'admin') {
         <view class="web-code-input"><input id="web-login-code" v-model="code" type="number" inputmode="numeric" autocomplete="one-time-code" maxlength="6" :disabled="busyAny" placeholder="6 位验证码" :aria-label="`${verificationLabel}验证码`" confirm-type="done" @confirm="login" /><button class="web-send-code" :disabled="busyAny || remaining > 0" :aria-busy="sending" @tap="sendCode">{{ sending ? '正在发送' : remaining ? `${remaining} 秒后重发` : '获取验证码' }}</button></view>
         <text v-if="status" class="web-login-status" role="status">{{ status }}</text>
         <BrandLoading v-if="sending" variant="inline" label="正在发送验证码" />
-        <view class="web-login-consent"><button class="web-login-check" role="checkbox" :aria-checked="consent" aria-label="同意隐私说明" :disabled="busyAny" @tap="consent = !consent"><view :class="{ checked: consent }"><XiamiIcon v-if="consent" name="check" tone="white" :size="14" /></view></button><text>我已阅读并同意</text><button class="web-login-link" :disabled="busyAny" @tap="navigate('/pages/legal/index', { type: 'privacy' })">《隐私说明》</button></view>
+        <view class="web-login-consent"><button class="web-login-check" role="checkbox" :aria-checked="consent" aria-label="确认年满18周岁并同意隐私说明" :disabled="busyAny" @tap="consent = !consent"><view :class="{ checked: consent }"><XiamiIcon v-if="consent" name="check" tone="white" :size="14" /></view></button><text>我确认已满18周岁，已阅读并同意</text><button class="web-login-link" :disabled="busyAny" @tap="navigate('/pages/legal/index', { type: 'privacy' })">《隐私说明》</button></view>
         <MakeupToolButton class="web-login-submit" :loading="busy" :disabled="sending" :loading-label="`正在验证本人${emailMethod ? '邮箱' : '手机号'}`" @tap="login">验证并进入{{ clientName }}<XiamiIcon name="arrow-right" tone="white" :size="18" /></MakeupToolButton>
         <text class="web-login-help">首次验证即注册，无需强制绑定手机号。{{ phoneServiceAvailable ? '原小程序用户可用原已验证手机号登录，保留原账户资料。' : '原账户暂不自动合并，关联资料可联系平台核验。' }}</text>
       </view>

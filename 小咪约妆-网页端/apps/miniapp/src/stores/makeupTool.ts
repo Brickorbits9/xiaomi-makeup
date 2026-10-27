@@ -299,10 +299,10 @@ export const useMakeupToolStore = defineStore('makeupTool', () => {
   }
   function feedbackStorageKey() { return cloudFavorites() ? `${MATCH_FEEDBACK_KEY}:account:${portal.account.value?.id || 'guest'}` : MATCH_FEEDBACK_KEY }
   function loadAccountFeedback() { if (cloudFavorites()) matchFeedback.value = safeMatchFeedback(uni.getStorageSync(feedbackStorageKey())) }
-  async function parseMatchDemand(text: string, useAi: boolean) {
+  async function parseMatchDemand(text: string, useAi: boolean, consentReceiptId?: string) {
     if (!requireRegisteredAction({ returnTo: '/pages/match/index' })) throw new Error('必须先注册才能使用')
     if (!text.trim() || text.length > 500) throw new Error('请填写 1—500 字的需求')
-    return parseAssistantDemand(text, config.value, useAi)
+    return parseAssistantDemand(text, config.value, useAi, consentReceiptId)
   }
   function recordMatchFeedback(sessionId: string, demand: MakeupDemand, artistId: string, kind: MatchFeedback['kind'], reason?: MatchFeedbackReason) {
     if (!requireRegisteredAction()) return

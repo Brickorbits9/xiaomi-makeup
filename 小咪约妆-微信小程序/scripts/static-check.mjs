@@ -32,12 +32,12 @@ if (!source.includes('toggleFavorite')) errors.push('缺少本地作品收藏实
 if (!source.includes('pages/publish/index')) errors.push('缺少独立发布页面')
 if (/#[fF]2[aA][dD]9[dD]|#[fF][bB][eE]4[dD][dD]|#[fF][fF][fF]8[fF]4/.test(source)) errors.push('客户端仍包含旧粉色主题色')
 const serverApp = await readFile(resolve(root, 'server/src/app.ts'), 'utf8'); for (const path of ['/api/orders', '/api/messages', '/api/reviews', "app.use('/admin'"]) if (serverApp.includes(path)) errors.push(`服务端仍挂载旧入口：${path}`)
-const expectedCloudDomains = ['auth', 'public', 'publisher', 'feedback', 'admin', 'assistant', 'booking', 'calendar', 'customer', 'notification', 'operations', 'reminder']
+const expectedCloudDomains = ['auth', 'legal', 'public', 'publisher', 'feedback', 'admin', 'assistant', 'booking', 'calendar', 'customer', 'notification', 'operations', 'reminder']
 for (const domain of expectedCloudDomains) { try { await stat(resolve(root, 'cloud/functions', domain, 'index.ts')) } catch { errors.push(`云函数域缺失：${domain}`) } }
 for (const oldDomain of ['order', 'message', 'review', 'verification']) { try { await stat(resolve(root, 'cloud/functions', oldDomain, 'index.ts')); errors.push(`旧云函数仍存在：${oldDomain}`) } catch {} }
 const apiAdapter = await readFile(resolve(root, 'apps/miniapp/src/services/api.ts'), 'utf8')
-for (const path of ['/api/public', '/api/feedback-reports', '/api/auth', '/api/publisher', '/api/uploads', '/api/admin', '/api/assistant']) if (!serverApp.includes(path)) errors.push(`服务端缺少统一入口：${path}`)
-for (const path of ['/public/catalog', '/feedback-reports', '/auth/wechat', '/publisher/profile', '/publisher/works', '/uploads', '/admin/', '/assistant', '/status', '/parse']) if (!apiAdapter.includes(path)) errors.push(`客户端缺少统一接口：${path}`)
+for (const path of ['/api/legal', '/api/public', '/api/feedback-reports', '/api/auth', '/api/publisher', '/api/uploads', '/api/admin', '/api/assistant']) if (!serverApp.includes(path)) errors.push(`服务端缺少统一入口：${path}`)
+for (const path of ['/legal/status', '/public/catalog', '/feedback-reports', '/auth/wechat', '/publisher/profile', '/publisher/works', '/uploads', '/admin/', '/assistant', '/status', '/parse']) if (!apiAdapter.includes(path)) errors.push(`客户端缺少统一接口：${path}`)
 const syncScript = await readFile(resolve(root, 'scripts/sync-desktop-delivery.sh'), 'utf8')
 for (const rule of ["--include='.env.example'", "--exclude='.env'", "--exclude='.env.*'", "--exclude='server/uploads/'"]) if (!syncScript.includes(rule)) errors.push(`桌面同步缺少私有配置或上传保护：${rule}`)
 notes.push(`已注册精简页面：${pagesJson.pages.length}`); notes.push(`底部导航：${pagesJson.tabBar.list.length}`); notes.push(`客户端源码文件：${sourceFiles.length}`)

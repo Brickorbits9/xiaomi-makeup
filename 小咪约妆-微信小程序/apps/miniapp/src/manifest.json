@@ -2,8 +2,8 @@
   "name": "小咪约妆",
   "appid": "__UNI__MAKEUP_TOOL",
   "description": "小咪约妆：看作品、匹配需求、微信联络后预约；化妆师档期与团队审核管理",
-  "versionName": "1.1.0",
-  "versionCode": "110",
+  "versionName": "1.2.1",
+  "versionCode": "121",
   "transformPx": false,
   "mp-weixin": {
     "appid": "wx88b9d84d5dadb6ee",

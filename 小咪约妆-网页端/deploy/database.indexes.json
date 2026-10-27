@@ -613,6 +613,23 @@
         }
       ],
       "unique": false
+    },
+    {
+      "collection": "legalConsents",
+      "fields": [
+        {
+          "field": "subjectId",
+          "order": "asc"
+        },
+        {
+          "field": "acceptedAt",
+          "order": "desc"
+        },
+        {
+          "field": "_id",
+          "order": "desc"
+        }
+      ]
     }
   ],
   "retention": {

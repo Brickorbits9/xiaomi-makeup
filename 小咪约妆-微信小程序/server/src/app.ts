@@ -9,6 +9,7 @@ import { projectRoot } from './config/paths.js'
 import { AppError, errorHandler, notFound, requestContext, sendData } from './lib/http.js'
 import { uploadRoot } from './middleware/upload.js'
 import authRoutes from './routes/auth.js'
+import legalRoutes from './routes/legal.js'
 import feedbackRoutes from './routes/feedback.js'
 import moderationRoutes from './routes/moderation.js'
 import publicRoutes from './routes/public.js'
@@ -28,6 +29,7 @@ export function createApp() {
   app.use(express.json({ limit: '1mb' })); app.use('/uploads', express.static(uploadRoot, { immutable: true, maxAge: '7d' }))
   const demoAssetRoot = resolve(projectRoot, 'apps/miniapp/src/static/demo'); if (existsSync(demoAssetRoot)) app.use('/demo-assets', express.static(demoAssetRoot, { immutable: true, maxAge: '7d' }))
   app.get('/api/health', (_req, res) => sendData(res, { status: 'ok', service: 'makeup-tool-api', time: new Date().toISOString() }))
+  app.use('/api/legal', legalRoutes)
   app.use('/api/auth', rateLimit({ windowMs: 10 * 60 * 1000, limit: 30, standardHeaders: 'draft-8', legacyHeaders: false }), authRoutes)
   app.use('/api/public', publicRoutes)
   app.use('/api/public', publicCampaignRoutes)

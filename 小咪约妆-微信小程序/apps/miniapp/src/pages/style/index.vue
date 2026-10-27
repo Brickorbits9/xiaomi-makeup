@@ -3,15 +3,17 @@ import BrandLoading from '@/components/BrandLoading.vue'
 import { registeredUiAction } from '@/utils/registeredUi'
 import RegisteredInputGuard from '@/components/RegisteredInputGuard.vue'
 import { isRegistered } from '@/utils/authAccess'
+import { useAccountDraftReset } from '@/utils/accountDraft'
 
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { onHide, onLoad, onUnload } from '@dcloudio/uni-app'
-import type { AssistantStatus, FaceFeatureSummary, MakeupStyleRecommendation, StylePlanResult, StyleSkinSelfReport } from '@makeup-tool/contracts'
+import type { AssistantStatus, FaceFeatureSummary, LegalConsentReceipt, LegalScene, MakeupStyleRecommendation, StylePlanResult, StyleSkinSelfReport } from '@makeup-tool/contracts'
 import MakeupToolHeader from '@/components/MakeupToolHeader.vue'
 import PageIntro from '@/components/PageIntro.vue'
 import XiamiIcon from '@/components/XiamiIcon.vue'
 import MakeupToolButton from '@/components/MakeupToolButton.vue'
-import { generateStylePlan, getAssistantStatus } from '@/services/api'
+import LegalConsentDialog from '@/components/LegalConsentDialog.vue'
+import { assertActiveLegalConsent, generateStylePlan, getAssistantStatus, withdrawLegalConsent } from '@/services/api'
 import { createWechatFaceCapture, getWechatFaceSupport } from '@/services/face-vision'
 import type { FaceAnalysisResult } from '@/services/face-analysis'
 // #ifdef H5
@@ -22,8 +24,12 @@ import { navigate, switchTab } from '@/utils/navigation'
 
 const store = useMakeupToolStore()
 const step = ref(1)
-const photoConsent = ref(false)
 const useAi = ref(false)
+const legalScene = ref<LegalScene>()
+const faceReceipt = ref<LegalConsentReceipt>()
+const aiReceipt = ref<LegalConsentReceipt>()
+const pendingWithdrawals = ref<string[]>([])
+const withdrawing = ref(false)
 const showPrivacy = ref(false)
 const showCorrections = ref(false)
 const busy = ref(false)
@@ -72,6 +78,12 @@ const summaryRows = computed(() => [
   { icon: 'sparkle', title: featureLabel('eyeAspect'), detail: `眼形 · 眼距${featureLabel('eyeSpacing')}` },
   { icon: 'brush', title: featureLabel('lipFullness'), detail: `唇形 · 鼻翼${featureLabel('noseWidth')}` },
 ])
+useAccountDraftReset(() => store.account, () =>
+{
+  clearSession()
+  pendingWithdrawals.value = []
+  withdrawing.value = false
+})
 
 onLoad(() => {
   // #ifdef MP-WEIXIN
@@ -112,7 +124,8 @@ function clearSession() {
   busy.value = false; planning.value = false; step.value = 1
   features.value = undefined; result.value = undefined; warnings.value = []; message.value = ''
   preference.value = ''; scene.value = ''; skin.value = 'unsure'; expanded.value = []
-  photoConsent.value = false; useAi.value = false; showCorrections.value = false; showPrivacy.value = false
+  faceReceipt.value = undefined; aiReceipt.value = undefined; legalScene.value = undefined
+  useAi.value = false; showCorrections.value = false; showPrivacy.value = false
 }
 onHide(() => {
   // chooseMedia presents WeChat's native camera while capture() is pending; no detector is running then.
@@ -158,7 +171,16 @@ function acceptAnalysis(analysis: FaceAnalysisResult) {
   step.value = 2; message.value = ''; showCorrections.value = false
 }
 async function startSelfie() {
-  if (!photoConsent.value || busy.value) return
+  if (busy.value || withdrawing.value) return
+  try
+  {
+    assertActiveLegalConsent(faceReceipt.value?.id || '', 'FACE_LOCAL_ANALYSIS')
+  }
+  catch
+  {
+    legalScene.value = 'FACE_LOCAL_ANALYSIS'
+    return
+  }
   message.value = ''; warnings.value = []; releaseCapture()
   const current = ++generation
   busy.value = true
@@ -221,6 +243,7 @@ async function takeH5Photo() {
 function cancelCamera() { generation++; releaseCapture(); busy.value = false; message.value = '已关闭相机。' }
 function manualEntry() {
   generation++; releaseCapture(); busy.value = false; message.value = ''; warnings.value = []
+  faceReceipt.value = undefined; legalScene.value = undefined
   features.value = { version: 1, source: 'manual', confidence: 'low', faceShape: 'unknown', eyeSpacing: 'unknown', eyeAspect: 'unknown', noseWidth: 'unknown', lipFullness: 'unknown' }
   showCorrections.value = true; step.value = 2
 }
@@ -236,10 +259,24 @@ function addWord(word: string) { if (!planning.value && !preference.value.includ
 async function makePlan() {
   if (planning.value || !features.value) return
   if (!preference.value.trim()) { message.value = '写下一个关键词，或点选喜欢的风格。'; return }
+  if (useAi.value)
+  {
+    try
+    {
+      assertActiveLegalConsent(aiReceipt.value?.id || '', 'STYLE_AI_SUMMARY')
+    }
+    catch
+    {
+      useAi.value = false
+      legalScene.value = 'STYLE_AI_SUMMARY'
+      message.value = '请先单独确认远程 AI 处理，或使用本地建议。'
+      return
+    }
+  }
   message.value = ''; planning.value = true
   const current = ++generation
   try {
-    const plan = await generateStylePlan({ features: { ...features.value }, preference: preference.value.trim(), scene: scene.value, skinSelfReport: skin.value, useAi: useAi.value, ...(useAi.value ? { consentVersion: 'style-summary-v1' as const } : {}) })
+    const plan = await generateStylePlan({ features: { ...features.value }, preference: preference.value.trim(), scene: scene.value, skinSelfReport: skin.value, useAi: useAi.value, ...(useAi.value ? { consentVersion: 'style-summary-v1' as const, consentReceiptId: aiReceipt.value!.id } : {}) })
     if (current === generation) { result.value = plan; step.value = 3; expanded.value = []; uni.pageScrollTo({ scrollTop: 0, duration: 0 }) }
   } catch (error) { if (current === generation) message.value = error instanceof Error ? error.message : '暂时无法生成，请检查偏好后再试。' }
   finally { if (current === generation) planning.value = false }
@@ -260,6 +297,64 @@ function openDemand(style: string)
 }
 function editPreference() { step.value = 2; result.value = undefined; message.value = ''; uni.pageScrollTo({ scrollTop: 0, duration: 0 }) }
 function toggleDetails(id: string) { expanded.value = expanded.value.includes(id) ? expanded.value.filter((value) => value !== id) : [...expanded.value, id] }
+function requestSelfie()
+{
+  if (!busy.value && !withdrawing.value) legalScene.value = 'FACE_LOCAL_ANALYSIS'
+}
+function toggleAi()
+{
+  if (planning.value || withdrawing.value) return
+  if (useAi.value)
+  {
+    useAi.value = false
+    return
+  }
+  legalScene.value = 'STYLE_AI_SUMMARY'
+}
+function cancelLegalConsent()
+{
+  const scene = legalScene.value
+  legalScene.value = undefined
+  if (scene === 'FACE_LOCAL_ANALYSIS') manualEntry()
+  else if (scene === 'STYLE_AI_SUMMARY') useAi.value = false
+}
+async function acceptLegalConsent(receipt: LegalConsentReceipt)
+{
+  if (!isRegistered() || receipt.scene !== legalScene.value) return
+  legalScene.value = undefined
+  if (receipt.scene === 'FACE_LOCAL_ANALYSIS')
+  {
+    faceReceipt.value = receipt
+    await startSelfie()
+  }
+  else if (receipt.scene === 'STYLE_AI_SUMMARY')
+  {
+    aiReceipt.value = receipt
+    useAi.value = true
+    message.value = receipt.recordMode === 'device-demo' ? '已记录本机演示同意；演示不会发送远程 AI 请求。' : '已记录本次远程 AI 处理同意。'
+  }
+}
+async function withdrawStyleConsent()
+{
+  if (withdrawing.value) return
+  const ids = [...new Set([...pendingWithdrawals.value, ...[faceReceipt.value?.id, aiReceipt.value?.id].filter((id): id is string => Boolean(id))])]
+  clearSession()
+  pendingWithdrawals.value = ids
+  if (!ids.length) return
+  const accountId = store.account?.id
+  withdrawing.value = true
+  const failed: string[] = []
+  for (const id of ids)
+  {
+    if (accountId !== store.account?.id) return
+    try { await withdrawLegalConsent(id) }
+    catch { failed.push(id) }
+  }
+  if (accountId !== store.account?.id) return
+  pendingWithdrawals.value = failed
+  withdrawing.value = false
+  message.value = failed.length ? '已停止本次分析并清除页面数据；撤回记录暂未更新，请重试。' : '已撤回本次授权并清除自拍与建议，可继续自主填写。'
+}
 </script>
 
 <template>
@@ -281,8 +376,8 @@ function toggleDetails(id: string) { expanded.value = expanded.value.includes(id
       <view v-if="cameraOpen" class="camera-actions"><MakeupToolButton :loading="busy" loading-label="正在进行本机自拍分析" @tap="registeredUiAction(takeH5Photo, $event)">拍照并分析</MakeupToolButton><MakeupToolButton variant="text" @tap="cancelCamera">关闭相机</MakeupToolButton></view>
       <!-- #endif -->
       <view v-if="!cameraOpen" class="selfie-start">
-        <button class="consent-row" :aria-pressed="photoConsent" :disabled="isRegistered() && (busy)" @tap="registeredUiAction(() => { photoConsent = !photoConsent })"><view class="consent-check" aria-hidden="true" :class="{ 'consent-check--active': photoConsent }"><XiamiIcon v-if="photoConsent" name="check" tone="white" :size="15" /></view><text>同意在本机分析本次自拍</text></button>
-        <MakeupToolButton :loading="busy" loading-label="正在进行本机自拍分析" :disabled="isRegistered() && (!photoConsent)" @tap="registeredUiAction(startSelfie, $event)"><XiamiIcon name="user" tone="white" :size="20" />开启自拍</MakeupToolButton>
+        <text class="small-note">仅向已满 18 周岁的用户开放。开启前请单独阅读并确认本机面部分析协议。</text>
+        <MakeupToolButton :loading="busy" loading-label="正在进行本机自拍分析" :disabled="withdrawing" @tap="registeredUiAction(requestSelfie, $event)"><XiamiIcon name="user" tone="white" :size="20" />阅读协议并开启自拍</MakeupToolButton>
         <view class="privacy-caption"><XiamiIcon name="shield" tone="muted" :size="15" /><text>自拍不上传 · 离开清除 · 不做身份识别</text></view>
         <text v-if="supportMessage" class="small-note">{{ supportMessage }}</text>
         <MakeupToolButton variant="text" :disabled="isRegistered() && (busy)" @tap="registeredUiAction(manualEntry, $event)">不用自拍，自主填写</MakeupToolButton>
@@ -307,13 +402,13 @@ function toggleDetails(id: string) { expanded.value = expanded.value.includes(id
         <view class="chips"><button :disabled="isRegistered() && (planning)" v-for="item in store.config.sceneTags" :key="item" class="chip" :class="{ 'chip--active': scene === item }" :aria-pressed="scene === item" @tap="registeredUiAction(() => { scene = scene === item ? '' : item })">{{ item }}</button></view>
         <RegisteredInputGuard kind="picker"><picker :disabled="!isRegistered() || (planning)" :range="skinLabels" :value="skinOptions.indexOf(skin)" @change="registeredUiAction(() => { skin = skinOptions[Number($event.detail.value)] || 'unsure' })"><view class="skin-picker picker-value"><XiamiIcon name="brush" :size="22" /><text>我的肤感</text><text class="picker-selection">{{ skinLabels[skinOptions.indexOf(skin)] }}</text><XiamiIcon name="chevron-down" tone="muted" :size="18" /></view></picker></RegisteredInputGuard>
         <text class="small-note">肤感由你确认，自拍不判断肤质或皮肤问题。</text>
-        <view class="agent-choice"><button class="consent-row" :aria-pressed="useAi" :disabled="isRegistered() && (!status.configured || planning)" @tap="registeredUiAction(() => { useAi = !useAi })"><view class="consent-check" aria-hidden="true" :class="{ 'consent-check--active': useAi }"><XiamiIcon v-if="useAi" name="check" tone="white" :size="15" /></view><view><text>用 AI 细化建议</text><text class="small-note">将特征摘要与偏好交给 DeepSeek，自拍不发送。</text></view></button><view v-if="!status.configured" class="agent-status"><BrandLoading v-if="statusLoading" variant="inline" label="正在检查 AI 服务" /><text v-else>{{ statusMessage }}</text><button class="text-action" :disabled="isRegistered() && (statusLoading)" @tap="registeredUiAction(loadStatus, $event)">重试</button></view></view>
+        <view class="agent-choice"><button class="consent-row" role="checkbox" :aria-checked="useAi" :disabled="isRegistered() && (planning || withdrawing)" @tap="registeredUiAction(toggleAi, $event)"><view class="consent-check" aria-hidden="true" :class="{ 'consent-check--active': useAi }"><XiamiIcon v-if="useAi" name="check" tone="white" :size="15" /></view><view><text>单独授权 AI 细化建议</text><text class="small-note">将特征摘要与偏好交给服务端及已披露的 AI 服务商，自拍不发送。</text></view></button><view v-if="!status.configured" class="agent-status"><BrandLoading v-if="statusLoading" variant="inline" label="正在检查 AI 服务" /><text v-else>{{ statusMessage }}</text><button class="text-action" :disabled="isRegistered() && (statusLoading)" @tap="registeredUiAction(loadStatus, $event)">重试</button></view></view>
         <MakeupToolButton :loading="planning" loading-label="正在生成妆造建议" @tap="registeredUiAction(makePlan, $event)"><XiamiIcon name="sparkle" tone="white" :size="20" />{{ useAi ? '生成 AI 妆造建议' : '生成妆造建议' }}</MakeupToolButton>
       </view>
     </template>
 
     <template v-if="step === 3 && result">
-      <view class="plan-intro"><text class="status">{{ result.source === 'ai' ? 'AI 建议 · DeepSeek' : '本地建议 · 规则生成' }}</text><text class="plan-interpretation">{{ result.interpretation }}</text><text class="small-note">{{ result.notice }}</text></view>
+      <view class="plan-intro"><text class="status">{{ result.source === 'ai' ? 'AI生成建议 · DeepSeek' : '本地建议 · 规则生成' }}</text><text class="plan-interpretation">{{ result.interpretation }}</text><text class="small-note">{{ result.notice }}</text></view>
       <view class="feature-notes"><XiamiIcon name="user" :size="20" /><view><text v-for="note in result.featureNotes" :key="note">{{ note }}</text></view></view>
       <view v-for="(item, index) in result.recommendations" :key="item.styleId" class="style-plan">
         <view class="style-plan__cover"><button v-if="referenceWork(item)" class="reference-image" :aria-label="'查看参考作品：' + referenceWork(item)!.title" @tap="registeredUiAction(() => { openReference(referenceWork(item)!.id) })"><image :src="referenceWork(item)!.image" mode="aspectFill" /><text>参考作品</text></button><image v-else src="/static/style/face-guide.png" class="style-plan__drawing" mode="aspectFit" aria-label="妆造风格示意" /><view class="style-plan__heading"><text class="small-kicker">{{ `STYLE 0${index + 1}` }}</text><text class="style-plan__title" role="heading" aria-level="2">{{ item.title }}</text><text class="style-plan__reason">{{ item.reason }}</text></view></view>
@@ -327,7 +422,9 @@ function toggleDetails(id: string) { expanded.value = expanded.value.includes(id
     </template>
 
     <view v-if="message" class="form-error" role="alert">{{ message }}</view>
+    <view v-if="faceReceipt || aiReceipt || pendingWithdrawals.length" class="consent-withdrawal"><text class="small-note">本次同意只用于对应功能，不代表已实名核验年龄。撤回后停止后续处理；已发生的必要处理记录依法保留。</text><MakeupToolButton variant="text" :loading="withdrawing" loading-label="正在记录撤回" @tap="registeredUiAction(withdrawStyleConsent, $event)">{{ pendingWithdrawals.length ? '重试记录撤回' : '撤回本次授权并清除' }}</MakeupToolButton></view>
     <view class="privacy-details"><button class="disclosure" :aria-expanded="showPrivacy" @tap="showPrivacy = !showPrivacy"><XiamiIcon name="shield" tone="muted" :size="18" /><text>数据如何处理</text><XiamiIcon :name="showPrivacy ? 'chevron-down' : 'chevron-right'" tone="muted" :size="16" /></button><view v-if="showPrivacy" class="privacy-details__body"><text>只分析你主动拍摄的单人自拍。照片和关键点在本机临时处理，不上传、不做身份匹配、不存入个人资料；重新开始或离开页面时清除。</text><text>形态是可见比例的参考，不是外貌评价。肤质、肤色冷暖和健康情况不由自拍判断。网页端首次使用会加载本地 MediaPipe 模型；微信端使用 VisionKit，需支持的真机。</text><text>AI 默认关闭。主动勾选后，只把已确认的特征选项、偏好文字、场景和自述肤感发给服务端及 DeepSeek。请勿输入联系方式或其他隐私。AI 失败会明确切换为本地建议。</text><text>建议供沟通参考，你可以自由选择任意风格。不会自动预约、分享自拍或建立客户档案。</text></view></view>
+    <LegalConsentDialog v-if="legalScene" :key="legalScene" :scene="legalScene" @accept="registeredUiAction(acceptLegalConsent, $event)" @cancel="cancelLegalConsent" />
   </view>
 </template>
 
